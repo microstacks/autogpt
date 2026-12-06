@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "microstacks/autogpt-backend",
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "executor",
+  "path": "/api/scheduler/executor",
+  "rank": 2,
+  "endpoints": [
+    {
+      "port": 8002,
+      "protocol": "tcp"
+    }
+  ],
+  "link": "autogpt/api/executor"
+}

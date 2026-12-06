@@ -4,16 +4,13 @@
 # Change Date: Four years after first public distribution of this version under BUSL-1.1.
 # Change License: MPL-2.0 (see LICENSE).
 
-"""Build the AutoGPT Platform images and write a single-node Block Stack."""
+"""Build the AutoGPT images or prepare a local copy of the Block Stack."""
 
 import argparse
-import base64
 import hashlib
 import json
 import os
 from pathlib import Path
-import re
-import secrets
 import shutil
 import subprocess
 import tempfile
@@ -24,47 +21,34 @@ VERSION = "0.12.2"
 REVISION = "835eab3dfedacd392c73bd48cbdee6ef4187d926"
 TAG = f"sha-{REVISION}"
 ORIGIN = "https://github.com/Significant-Gravitas/AutoGPT"
-RAW = f"https://raw.githubusercontent.com/Significant-Gravitas/AutoGPT/{REVISION}"
 ARCHIVE = f"https://codeload.github.com/Significant-Gravitas/AutoGPT/tar.gz/{REVISION}"
-SCHEMA = "autogpt_platform/db/init/00-init.sql"
 OUTPUT = Path.home() / ".local/share/microstacks/examples/autogpt"
 PUBLISHED = (f"microstacks/autogpt-web:{TAG}", f"microstacks/autogpt-backend:{TAG}")
 LOCAL = tuple(f"localhost/{image}" for image in PUBLISHED)
-TEMPLATES = Path(__file__).resolve().parent / "stack"
-VARIABLE = re.compile(r"@([A-Z][A-Z0-9_]*)@")
+REPOSITORY = Path(__file__).resolve().parent
 
 
-def substitute(value, variables):
-    if isinstance(value, str):
-        return VARIABLE.sub(lambda match: variables[match[1]], value)
-    if isinstance(value, list):
-        return [substitute(entry, variables) for entry in value]
-    if isinstance(value, dict):
-        return {key: substitute(entry, variables) for key, entry in value.items()}
-    return value
+def manifests(directory):
+    for child in sorted(directory.iterdir()):
+        if child.is_dir() and (child / ".block").is_file():
+            yield child / ".block"
+            yield from manifests(child)
 
 
-def compose(root, schema, images=LOCAL):
-    web, backend = (image.rsplit(":", 1)[0] for image in images)
-    variables = {
-        "WEB_IMAGE": web,
-        "BACKEND_IMAGE": backend,
-        "IMAGE_TAG": TAG,
-        "ROOT_HASH": hashlib.md5(f"/{images[0]}".encode()).hexdigest(),
-        "AUTOGPT_SCHEMA": schema,
-        "ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
-    }
-    for name in ("POSTGRES_PASSWORD", "RABBITMQ_PASSWORD", "REDIS_PASSWORD", "FALKORDB_PASSWORD"):
-        variables[name] = secrets.token_hex(24)
-    for name in ("UNSUBSCRIBE_SECRET_KEY", "BAN_RECORD_HASH_KEY", "BETTER_AUTH_SECRET"):
-        variables[name] = secrets.token_hex(32)
-
+def compose(root, images=LOCAL):
+    image_names = dict(zip(PUBLISHED, images))
     models = [{"key": key, "value": os.environ[key]} for key in ("OPEN_ROUTER_API_KEY", "OPENAI_API_KEY")
               if os.environ.get(key)]
-    for source in sorted(TEMPLATES.rglob("*.in")):
-        target = root / source.relative_to(TEMPLATES).with_suffix("")
-        manifest = substitute(json.loads(source.read_text(encoding="utf-8")), variables)
-        if manifest["image"]["name"] == backend and not manifest.get("link") and models:
+    for source in (REPOSITORY / ".stack", REPOSITORY / ".block", *manifests(REPOSITORY)):
+        target = root / source.relative_to(REPOSITORY)
+        manifest = json.loads(source.read_text(encoding="utf-8"))
+        image = manifest["image"]
+        published = f"{image['name']}:{image['version']}"
+        if published in image_names:
+            image["name"], image["version"] = image_names[published].rsplit(":", 1)
+        if target == root / ".block":
+            manifest["hash"] = hashlib.md5(f"/{images[0]}".encode()).hexdigest()
+        if published == PUBLISHED[1] and not manifest.get("link") and models:
             manifest.setdefault("env", []).extend(models)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -189,17 +173,13 @@ def main():
     if arguments.published:
         for image in images:
             subprocess.run(registry(image), check=True, stdout=subprocess.DEVNULL)
-        with urllib.request.urlopen(f"{RAW}/{SCHEMA}", timeout=30) as response:
-            schema = response.read().decode()
-    else:
+    elif not arguments.manifests_only:
         with tempfile.TemporaryDirectory(prefix="autogpt-") as work:
             source = checkout(Path(work), arguments.source)
-            if not arguments.manifests_only:
-                build(source)
-            schema = (source / SCHEMA).read_text()
+            build(source)
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=output.parent) as staging:
         root = Path(staging) / output.name
-        compose(root, schema, images)
+        compose(root, images)
         root.rename(output)
     print(f"Block Stack prepared: {output}")
 

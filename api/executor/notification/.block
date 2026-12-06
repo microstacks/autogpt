@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "microstacks/autogpt-backend",
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "notification",
+  "path": "/api/executor/notification",
+  "rank": 2,
+  "endpoints": [
+    {
+      "port": 8007,
+      "protocol": "tcp"
+    }
+  ],
+  "link": "autogpt/api/notification"
+}

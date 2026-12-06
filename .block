@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "type": "component",
+  "image": {
+    "name": "microstacks/autogpt-web",
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "/",
+  "path": "/",
+  "rank": 1,
+  "hash": "e2f622bfba85ba83ed2b547cc6835417",
+  "command": [
+    "/bin/sh"
+  ],
+  "args": [
+    "-ec",
+    "until node -e 'fetch(\"http://127.0.0.1:18765/\", {signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))' 2>/dev/null; do sleep 2; done; export BETTER_AUTH_INTERNAL_URL=\"http://${BIND_ADDRESS:-127.0.0.1}:3000\"; exec su-exec nextjs:nodejs node server.js"
+  ],
+  "endpoints": [
+    {
+      "port": 3000,
+      "protocol": "tcp",
+      "virtual": 3000
+    }
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "DATABASE_URL",
+      "value": "secret://127.0.0.1:7373/postgres-url"
+    },
+    {
+      "key": "AUTH_DB_SCHEMA",
+      "value": "platform"
+    },
+    {
+      "key": "BETTER_AUTH_URL",
+      "value": "http://autogpt.microstacks.local"
+    },
+    {
+      "key": "BETTER_AUTH_SECRET",
+      "value": "secret://127.0.0.1:7373/better-auth-secret"
+    },
+    {
+      "key": "AGPT_SERVER_URL",
+      "value": "http://127.0.0.1:8006/api"
+    },
+    {
+      "key": "AGPT_WS_SERVER_URL",
+      "value": "ws://127.0.0.1:8001/ws"
+    },
+    {
+      "key": "HOSTNAME",
+      "value": "0.0.0.0"
+    }
+  ]
+}

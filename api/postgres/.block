@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "pgvector/pgvector",
+    "version": "pg15"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "postgres",
+  "path": "/api/postgres",
+  "rank": 2,
+  "command": [
+    "/bin/sh"
+  ],
+  "args": [
+    "-ec",
+    "cat >/docker-entrypoint-initdb.d/00-autogpt.sql <<'SCHEMA'\nCREATE SCHEMA IF NOT EXISTS platform;\nCREATE SCHEMA IF NOT EXISTS auth;\nCREATE TABLE IF NOT EXISTS auth.users (\n    id uuid PRIMARY KEY,\n    email text,\n    encrypted_password text,\n    raw_user_meta_data jsonb DEFAULT '{}',\n    raw_app_meta_data jsonb DEFAULT '{}',\n    role text,\n    is_super_admin boolean,\n    created_at timestamptz DEFAULT now(),\n    updated_at timestamptz DEFAULT now(),\n    deleted_at timestamptz,\n    email_confirmed_at timestamptz,\n    phone text,\n    banned_until timestamptz\n);\nSCHEMA\nexec docker-entrypoint.sh postgres"
+  ],
+  "endpoints": [
+    {
+      "port": 5432,
+      "protocol": "tcp"
+    }
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "POSTGRES_PASSWORD",
+      "value": "secret://127.0.0.1:7373/postgres-password"
+    }
+  ],
+  "volumes": [
+    {
+      "type": "volume",
+      "source": "autogpt-postgres",
+      "target": "/var/lib/postgresql/data"
+    }
+  ]
+}

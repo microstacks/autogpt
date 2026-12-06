@@ -10,13 +10,13 @@ release](https://github.com/Significant-Gravitas/AutoGPT/tree/autogpt-platform-b
 It uses the upstream Next.js and Python images separately. It does not run
 Docker Compose or the AutoGPT single-container image.
 
-The stack lives in [`stack/`](stack/). These are templates, not a deployable
-checkout: `prepare.py` fills in credentials and writes the deployable manifests
-outside Git. It does not use default passwords.
+The repository root is a deployable Block Stack. It contains secret references,
+not credential values.
 
 ```text
 Router: Caddy (HTTP, REST and WebSocket routing)
 /                         Next.js and Better Auth
+|-- secrets               Generates and retains startup secrets
 |-- postgres              -> /api/postgres
 |-- schema                -> /api/schema (startup readiness)
 |-- api                   REST API
@@ -42,28 +42,26 @@ Caddy uses three virtual endpoints: the root on port 3000, the REST API on
 reachable by the router. The database, queues, and workers are not routed
 by Caddy.
 
-Use a Shell build linked against Stack with support for `"router": true` on
-Block Stack endpoints. Older alpha binaries don't project those endpoints
-to the router. On a Linux host with that build, Docker BuildKit, and Python
-3.8 or later, run from this checkout:
+## Deploy
+
+Use a Linux x86-64 Swarm manager with a Shell build that supports
+`"router": true` on Block Stack endpoints and preserves explicit virtual
+component ports. The rolling alpha without those changes cannot serve all
+AutoGPT routes.
 
 ```sh
-python3 prepare.py &&
-  stack deploy "$HOME/.local/share/microstacks/examples/autogpt"
+sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-secrets-preview stack deploy github.com/microstacks/autogpt
 ```
 
-Preparation is one time. It generates private local manifests and builds
-the application images on the Swarm manager selected by `stack info`. Later
-deployments only need the `stack deploy` line. Use a machine with enough memory
-for the [upstream frontend build](https://github.com/Significant-Gravitas/AutoGPT/blob/autogpt-platform-beta-v0.12.2/docs/platform/single-container.md#requirements),
-not the default 4 GiB macOS Sandbox.
-
 Open [AutoGPT](http://autogpt.microstacks.local/) after the schema service starts.
-Use `stack ps -r autogpt.microstacks.local` to check progress. No model credentials
-are needed to start the UI. For the default hosted [model and memory
-profile](https://github.com/Significant-Gravitas/AutoGPT/blob/autogpt-platform-beta-v0.12.2/docs/platform/single-container.md#models-and-memory),
-set `OPEN_ROUTER_API_KEY` and `OPENAI_API_KEY` in the shell before preparation.
-Keep the generated manifests private and use this HTTP example on a trusted host.
+Use `stack ps -r autogpt.microstacks.local` to check progress. No model
+credentials are needed to start the UI.
+
+The `/secrets` block generates credentials on first startup and keeps them
+in the `autogpt-secrets` volume. Consumers fetch their values over dependency
+links before launching. Use this example on a trusted host. Keep the secrets
+volume with the database and queue data. A fresh secrets volume cannot
+replace credentials for an existing installation.
 
 ## Publish Images
 
@@ -86,12 +84,16 @@ The publisher uses the exact AutoGPT commit, preserves the upstream license
 files, records the commit in OCI metadata, and reports the verified registry
 digests. It leaves tags that already exist unchanged.
 
-Once both tags are available, use them without building either image:
+To prepare a local copy for customization using the published images:
 
 ```sh
-python3 prepare.py --published &&
-  stack deploy "$HOME/.local/share/microstacks/examples/autogpt"
+python3 prepare.py --published
+sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-secrets-preview stack deploy "$HOME/.local/share/microstacks/examples/autogpt"
 ```
+
+Set `OPEN_ROUTER_API_KEY` or `OPENAI_API_KEY` before preparing a local copy
+to configure a hosted model provider. These optional keys are not generated
+by the startup secrets block. Keep that local copy private.
 
 ## License
 
