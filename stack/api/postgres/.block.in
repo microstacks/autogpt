@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "pgvector/pgvector",
+    "version": "pg15"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "postgres",
+  "path": "/api/postgres",
+  "rank": 2,
+  "command": [
+    "/bin/sh"
+  ],
+  "args": [
+    "-ec",
+    "cat >/docker-entrypoint-initdb.d/00-autogpt.sql <<'SCHEMA'\n@AUTOGPT_SCHEMA@\nSCHEMA\nexec docker-entrypoint.sh postgres"
+  ],
+  "endpoints": [
+    {
+      "port": 5432,
+      "protocol": "tcp"
+    }
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "POSTGRES_PASSWORD",
+      "value": "@POSTGRES_PASSWORD@"
+    }
+  ],
+  "volumes": [
+    {
+      "type": "volume",
+      "source": "autogpt-postgres",
+      "target": "/var/lib/postgresql/data"
+    }
+  ]
+}

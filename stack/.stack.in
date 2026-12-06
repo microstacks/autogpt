@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "type": "gateway",
+  "image": {
+    "name": "caddy",
+    "version": "2"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "command": [
+    "/bin/sh"
+  ],
+  "args": [
+    "-ec",
+    "cat >/tmp/Caddyfile <<'CADDY'\n:80 {\n    @websocket path /_agpt/ws /_agpt/ws/\n    handle @websocket {\n        rewrite * /ws\n        reverse_proxy 127.0.0.1:8001\n    }\n    @api path /_agpt/api /_agpt/api/*\n    handle @api {\n        uri strip_prefix /_agpt\n        reverse_proxy 127.0.0.1:8006\n    }\n    handle {\n        reverse_proxy 127.0.0.1:3000\n    }\n}\nCADDY\nexec caddy run --config /tmp/Caddyfile --adapter caddyfile"
+  ],
+  "endpoints": [
+    {
+      "port": 80,
+      "protocol": "tcp"
+    }
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    }
+  ],
+  "labels": {
+    "com.microstacks.gateway.http.port": "80"
+  }
+}

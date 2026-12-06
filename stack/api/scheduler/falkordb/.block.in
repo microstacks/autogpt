@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "falkordb/falkordb",
+    "version": "v4.12.5"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "falkordb",
+  "path": "/api/scheduler/falkordb",
+  "rank": 2,
+  "endpoints": [
+    {
+      "port": 6379,
+      "protocol": "tcp"
+    }
+  ],
+  "link": "autogpt/api/falkordb"
+}

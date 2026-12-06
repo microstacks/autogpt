@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "rabbitmq",
+    "version": "4.1.4"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "rabbitmq",
+  "path": "/api/catalog/rabbitmq",
+  "rank": 2,
+  "endpoints": [
+    {
+      "port": 5672,
+      "protocol": "tcp"
+    }
+  ],
+  "link": "autogpt/api/rabbitmq"
+}
