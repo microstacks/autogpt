@@ -19,7 +19,7 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 
-from prepare import PUBLIC_URL, PUBLISHED, REPOSITORY, compose, manifests, public_origin
+from prepare import BROWSER_ORIGINS, PUBLIC_URL, PUBLISHED, REPOSITORY, compose, manifests, public_origin
 
 
 class StartupSecretsTest(unittest.TestCase):
@@ -161,9 +161,21 @@ class PublicOriginTest(unittest.TestCase):
                       "https://example.com/path", "https://example.com?x=y",
                       "https://example.com#test", "https://example.com:bad",
                       "https://example.com:0", "https://example.com\n",
-                      "https://example.com$HOST"):
+                      "https://example.com$HOST", "http://0.0.0.0", "http://[::]"):
             with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
                 public_origin(value)
+
+    def test_browser_allowlist_only_reaches_web_and_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "autogpt"
+            compose(root, PUBLISHED, "http://agents.example.com", ("http://192.0.2.20",))
+            configured = {}
+            for file in (root / ".block", *manifests(root)):
+                block = json.loads(file.read_text(encoding="utf-8"))
+                env = {entry["key"]: entry["value"] for entry in block.get("env", [])}
+                if BROWSER_ORIGINS in env:
+                    configured[block["path"]] = env[BROWSER_ORIGINS]
+            self.assertEqual(configured, {"/": "http://192.0.2.20", "/rest": "http://192.0.2.20"})
 
 
 class BackendStartupTest(unittest.TestCase):

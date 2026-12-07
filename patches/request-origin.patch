@@ -1,0 +1,286 @@
+diff --git a/autogpt_platform/backend/backend/api/features/integrations/browser_origin.py b/autogpt_platform/backend/backend/api/features/integrations/browser_origin.py
+new file mode 100644
+index 0000000..4d95569
+--- /dev/null
++++ b/autogpt_platform/backend/backend/api/features/integrations/browser_origin.py
+@@ -0,0 +1,43 @@
++"""Select an OAuth origin from the application's exact origin allowlist."""
++
++import os
++import re
++from ipaddress import IPv6Address
++from urllib.parse import urlsplit
++
++BROWSER_ORIGIN_HEADER = "X-AutoGPT-Browser-Origin"
++BROWSER_ORIGIN_STATE = "frontend_origin"
++
++
++def _origin(value: str) -> str | None:
++    if not re.fullmatch(r"https?://[-a-zA-Z0-9.:\[\]]+/?", value):
++        return None
++    try:
++        url = urlsplit(value)
++        host = url.hostname
++        port = url.port
++        if not host or host in {"0.0.0.0", "::"} or port == 0 or url.netloc.endswith(":"):
++            return None
++        if ":" in host:
++            host = f"[{IPv6Address(host).compressed}]"
++    except ValueError:
++        return None
++    if port and port != (443 if url.scheme == "https" else 80):
++        host += f":{port}"
++    return f"{url.scheme}://{host}"
++
++
++def browser_origin(candidate: str | None, canonical: str) -> str | None:
++    """Only return a noncanonical origin that the operator has approved."""
++    if not isinstance(candidate, str):
++        return None
++    selected = _origin(candidate)
++    primary = _origin(canonical)
++    if not selected or not primary or selected == primary:
++        return None
++    if urlsplit(selected).scheme != urlsplit(primary).scheme:
++        return None
++    allowed = os.getenv("AUTOGPT_BROWSER_ORIGINS", "").split(",")
++    if selected not in {_origin(value.strip()) for value in allowed}:
++        return None
++    return selected
+diff --git a/autogpt_platform/backend/backend/api/features/integrations/router.py b/autogpt_platform/backend/backend/api/features/integrations/router.py
+index 2fc179d..7d0e1bc 100644
+--- a/autogpt_platform/backend/backend/api/features/integrations/router.py
++++ b/autogpt_platform/backend/backend/api/features/integrations/router.py
+@@ -10,6 +10,7 @@ from fastapi import (
+     APIRouter,
+     Body,
+     Depends,
++    Header,
+     HTTPException,
+     Path,
+     Query,
+@@ -20,6 +21,11 @@ from fastapi import (
+ from pydantic import BaseModel, Field, model_validator
+ from starlette.status import HTTP_500_INTERNAL_SERVER_ERROR, HTTP_502_BAD_GATEWAY
+ 
++from backend.api.features.integrations.browser_origin import (
++    BROWSER_ORIGIN_HEADER,
++    BROWSER_ORIGIN_STATE,
++    browser_origin,
++)
+ from backend.api.features.library.db import set_preset_webhook, update_preset
+ from backend.api.features.library.model import LibraryAgentPreset, split_trigger_inputs
+ from backend.api.middleware.body_limit import MiB, request_body_limit
+@@ -209,12 +215,19 @@ async def login(
+         Literal["native"] | None,
+         Query(title="Set to native when the mobile app starts the sign-in"),
+     ] = None,
++    request_origin: Annotated[str | None, Header(alias=BROWSER_ORIGIN_HEADER)] = None,
+ ) -> LoginResponse:
++    origin = (
++        browser_origin(request_origin, settings.config.frontend_base_url)
++        if client != "native"
++        else None
++    )
++    origin_options = {"frontend_origin": origin} if origin else {}
+     if provider == ProviderName.CODEX:
+         await enforce_codex_access_http(user_id)
+-        return await _start_codex_login(user_id, scopes, credential_id)
++        return await _start_codex_login(user_id, scopes, credential_id, **origin_options)
+ 
+-    handler = _get_provider_oauth_handler(provider)
++    handler = _get_provider_oauth_handler(provider, **origin_options)
+ 
+     requested_scopes = scopes.split(",") if scopes else []
+ 
+@@ -230,6 +243,7 @@ async def login(
+         requested_scopes,
+         credential_id=credential_id,
+         native=client == "native",
++        **({"state_metadata": {BROWSER_ORIGIN_STATE: origin}} if origin else {}),
+     )
+     login_url = handler.get_login_url(
+         requested_scopes, state_token, code_challenge=code_challenge
+@@ -245,6 +259,8 @@ async def _start_codex_login(
+     user_id: str,
+     scopes: str,
+     credential_id: str | None,
++    *,
++    frontend_origin: str | None = None,
+ ) -> LoginResponse:
+     if scopes:
+         raise HTTPException(
+@@ -253,7 +269,7 @@ async def _start_codex_login(
+         )
+     if credential_id:
+         await _prepare_scope_upgrade(user_id, ProviderName.CODEX, credential_id, [])
+-    frontend_base_url = settings.config.frontend_base_url
++    frontend_base_url = frontend_origin or settings.config.frontend_base_url
+     if not frontend_base_url:
+         raise HTTPException(
+             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+@@ -467,7 +483,17 @@ async def callback(
+             redact.append(valid_state.code_verifier)
+ 
+         failure_class = "provider_unavailable"
+-        handler = _get_provider_oauth_handler(provider)
++        # Match the authorize request. Do not take a new origin from the
++        # callback or silently exchange the code with a different redirect URI.
++        saved_origin = valid_state.state_metadata.get(BROWSER_ORIGIN_STATE)
++        origin = browser_origin(saved_origin, settings.config.frontend_base_url)
++        if saved_origin is not None and not origin:
++            raise HTTPException(400, "The sign-in origin is no longer allowed")
++        handler = (
++            _get_provider_oauth_handler(provider, frontend_origin=origin)
++            if origin
++            else _get_provider_oauth_handler(provider)
++        )
+         client_secret = getattr(handler, "client_secret", None)
+         if isinstance(client_secret, str) and client_secret:
+             redact.append(client_secret)
+@@ -2183,7 +2209,9 @@ async def _cleanup_orphaned_webhook_for_graph(
+         )
+ 
+ 
+-def _get_provider_oauth_handler(provider_name: ProviderName) -> "BaseOAuthHandler":
++def _get_provider_oauth_handler(
++    provider_name: ProviderName, *, frontend_origin: str | None = None
++) -> "BaseOAuthHandler":
+     # Ensure blocks are loaded so SDK providers are available
+     try:
+         from backend.blocks import load_all_blocks
+@@ -2261,7 +2289,7 @@ def _get_provider_oauth_handler(provider_name: ProviderName) -> "BaseOAuthHandle
+         )
+ 
+     handler_class = HANDLERS_BY_NAME[key]
+-    frontend_base_url = settings.config.frontend_base_url
++    frontend_base_url = frontend_origin or settings.config.frontend_base_url
+ 
+     if not frontend_base_url:
+         raise HTTPException(
+diff --git a/autogpt_platform/frontend/src/app/api/proxy/[...path]/route.ts b/autogpt_platform/frontend/src/app/api/proxy/[...path]/route.ts
+index 42e5231..61bf9d7 100644
+--- a/autogpt_platform/frontend/src/app/api/proxy/[...path]/route.ts
++++ b/autogpt_platform/frontend/src/app/api/proxy/[...path]/route.ts
+@@ -9,6 +9,11 @@ import { getClientIPToken } from "@/lib/auth/client-ip-token";
+ import { getCountryToken } from "@/lib/auth/country-token";
+ import { authTokenUnavailableResponse } from "@/lib/auth/server/authTokenUnavailableResponse";
+ import { getServerAuthToken } from "@/lib/auth/server/getServerAuthToken";
++import { getAuthBaseURL } from "@/lib/auth/base-url";
++import {
++  BROWSER_ORIGIN_HEADER,
++  trustedBrowserOrigin,
++} from "@/lib/auth/browser-origin";
+ import {
+   isSessionRejection,
+   readServerSession,
+@@ -143,6 +148,10 @@ async function buildForwardHeaders(
+   }
+   if (token) {
+     headers.set("authorization", `Bearer ${token}`);
++    if (path[0] === "api" && path[1] === "integrations" && path[3] === "login") {
++      const origin = trustedBrowserOrigin(req.headers, getAuthBaseURL());
++      if (origin) headers.set(BROWSER_ORIGIN_HEADER, origin);
++    }
+   }
+   return headers;
+ }
+diff --git a/autogpt_platform/frontend/src/lib/auth/auth.ts b/autogpt_platform/frontend/src/lib/auth/auth.ts
+index 538d964..b3c1ce8 100644
+--- a/autogpt_platform/frontend/src/lib/auth/auth.ts
++++ b/autogpt_platform/frontend/src/lib/auth/auth.ts
+@@ -26,6 +26,7 @@ import {
+   usesSecureCookies,
+ } from "./base-url";
+ import { getTrustedClientIP, trustedProxies } from "./client-ip";
++import { browserAuthBaseURL } from "./browser-origin";
+ import { DISABLED_AUTH_PATHS } from "./disabled-paths";
+ import { IP_ADDRESS_HEADERS } from "./ip-address-headers";
+ import { assertNotDisposableEmail } from "./disposable-email";
+@@ -90,6 +91,7 @@ import { assertTeamEmailUsesGoogle } from "./team-email-policy";
+ import { sendVerificationLink } from "./verification-link";
+ 
+ const baseURL = getAuthBaseURL();
++const browserBaseURL = browserAuthBaseURL(baseURL);
+ 
+ function getSocialProviders() {
+   const providers: NonNullable<BetterAuthOptions["socialProviders"]> = {};
+@@ -159,7 +161,7 @@ function getRequestIP(ctx: HookContext) {
+ }
+ 
+ export const auth = betterAuth({
+-  baseURL,
++  baseURL: browserBaseURL,
+   secret: authSecret,
+   trustedOrigins: appleTrustedOrigins,
+   // Without database transactions, as before Better Auth 1.7, which turns
+@@ -394,6 +396,7 @@ export const auth = betterAuth({
+     },
+   },
+   advanced: {
++    trustedProxyHeaders: typeof browserBaseURL !== "string",
+     // Better Auth's own choices, made explicit: the middleware looks the
+     // session cookie and its cache up under the names these give them.
+     cookiePrefix: AUTH_COOKIE_PREFIX,
+diff --git a/autogpt_platform/frontend/src/lib/auth/browser-origin.ts b/autogpt_platform/frontend/src/lib/auth/browser-origin.ts
+new file mode 100644
+index 0000000..7e4e863
+--- /dev/null
++++ b/autogpt_platform/frontend/src/lib/auth/browser-origin.ts
+@@ -0,0 +1,56 @@
++// The request may choose an approved origin, but it must not add one.
++function parseOrigin(value: string): URL | undefined {
++  if (!/^https?:\/\/[-a-z0-9.:\[\]]+\/?$/i.test(value) ||
++      /:\/?$/.test(value)) return undefined;
++  try {
++    const url = new URL(value);
++    return ["0.0.0.0", "[::]"].includes(url.hostname) || url.port === "0"
++      ? undefined
++      : url;
++  } catch {
++    return undefined;
++  }
++}
++
++export const BROWSER_ORIGIN_HEADER = "X-AutoGPT-Browser-Origin";
++
++export function browserAuthBaseURL(
++  canonical: string,
++  aliases = process.env.AUTOGPT_BROWSER_ORIGINS || "",
++) {
++  if (!aliases.trim()) return canonical;
++
++  const primary = parseOrigin(canonical);
++  if (!primary) throw new Error("BETTER_AUTH_URL must be an HTTP(S) origin");
++  const allowedHosts = new Set([primary.host]);
++  for (const value of aliases.split(",")) {
++    const alias = parseOrigin(value.trim());
++    // The rest of AutoGPT uses one cookie scheme and one JWT issuer.
++    if (!alias || alias.protocol !== primary.protocol) {
++      throw new Error("Browser origins must be exact origins with the canonical scheme");
++    }
++    allowedHosts.add(alias.host);
++  }
++  return {
++    allowedHosts: [...allowedHosts],
++    protocol: primary.protocol === "https:" ? "https" as const : "http" as const,
++    fallback: primary.origin,
++  };
++}
++
++export function trustedBrowserOrigin(
++  headers: Headers,
++  canonical: string,
++  aliases = process.env.AUTOGPT_BROWSER_ORIGINS || "",
++): string | undefined {
++  const config = browserAuthBaseURL(canonical, aliases);
++  if (typeof config === "string") return undefined;
++
++  // Caddy supplies forwarded headers. Even then, only an exact allowed
++  // host can be selected, and the scheme comes from trusted configuration.
++  const host = headers.get("x-forwarded-host") ?? headers.get("host");
++  if (!host) return undefined;
++  const candidate = parseOrigin(`${config.protocol}://${host}`);
++  if (!candidate || !config.allowedHosts.includes(candidate.host)) return undefined;
++  return candidate.origin;
++}

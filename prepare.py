@@ -8,6 +8,7 @@
 
 import argparse
 import hashlib
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -26,10 +27,12 @@ WEB_TAG = f"{TAG}-routes-v1"
 ORIGIN = "https://github.com/Significant-Gravitas/AutoGPT"
 ARCHIVE = f"https://codeload.github.com/Significant-Gravitas/AutoGPT/tar.gz/{REVISION}"
 OUTPUT = Path.home() / ".local/share/microstacks/examples/autogpt"
-PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}")
+BASE_IMAGES = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}")
+PUBLISHED = tuple(f"{image}-origins-v1" for image in BASE_IMAGES)
 LOCAL = tuple(f"localhost/{image}" for image in PUBLISHED)
 REPOSITORY = Path(__file__).resolve().parent
 PUBLIC_URL = "AUTOGPT_PUBLIC_URL"
+BROWSER_ORIGINS = "AUTOGPT_BROWSER_ORIGINS"
 
 
 def manifests(directory):
@@ -60,11 +63,18 @@ def public_origin(value):
         or not re.fullmatch(r"[A-Za-z0-9.:\[\]-]+", url.netloc)
     ):
         raise argparse.ArgumentTypeError("use an HTTP(S) origin such as https://agents.example.com")
+    try:
+        address = ip_address(url.hostname)
+    except ValueError:
+        pass
+    else:
+        if address.is_unspecified:
+            raise argparse.ArgumentTypeError("use a browser address, not a wildcard bind address")
     return urlunsplit((url.scheme, url.netloc, "", "", ""))
 
 
-def compose(root, images=LOCAL, origin=None):
-    image_names = dict(zip(PUBLISHED, images))
+def compose(root, images=LOCAL, origin=None, browser_origins=()):
+    image_names = dict(zip(BASE_IMAGES, images))
     models = [{"key": key, "value": os.environ[key]} for key in ("OPEN_ROUTER_API_KEY", "OPENAI_API_KEY")
               if os.environ.get(key)]
     for source in (REPOSITORY / ".stack", REPOSITORY / ".block", *manifests(REPOSITORY)):
@@ -80,13 +90,19 @@ def compose(root, images=LOCAL, origin=None):
             for entry in manifest.get("env", []):
                 if entry["key"] == PUBLIC_URL:
                     entry["value"] = origin
-        if published == PUBLISHED[1] and not manifest.get("link") and models:
+        if browser_origins and manifest.get("path") in ("/", "/rest") and not manifest.get("link"):
+            manifest.setdefault("env", []).append(
+                {"key": BROWSER_ORIGINS, "value": ",".join(browser_origins)}
+            )
+        if published == BASE_IMAGES[1] and not manifest.get("link") and models:
             manifest.setdefault("env", []).extend(models)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
 def dockerfiles(source):
+    subprocess.run(["git", "apply", str(REPOSITORY / "patches/request-origin.patch")],
+                   cwd=source, check=True)
     backend = source / "autogpt_platform/backend/Dockerfile"
     frontend = source / "autogpt_platform/frontend/Dockerfile"
     content = frontend.read_text()
@@ -179,9 +195,12 @@ def main():
     parser.add_argument("--platform", help="required for --publish, e.g. linux/amd64 or linux/amd64,linux/arm64")
     parser.add_argument("--public-origin", type=public_origin,
                         help="browser origin for a reverse proxy or custom HTTPS deployment")
+    parser.add_argument("--browser-origin", action="append", type=public_origin, default=[],
+                        help="additional trusted browser origin; can be repeated")
     arguments = parser.parse_args()
     if arguments.publish:
-        if not arguments.platform or arguments.output or arguments.source or arguments.public_origin:
+        if (not arguments.platform or arguments.output or arguments.source
+                or arguments.public_origin or arguments.browser_origin):
             parser.error("--publish requires --platform and does not accept manifest options")
         with tempfile.TemporaryDirectory(prefix="autogpt-publish-") as work:
             publish(checkout(Path(work)), arguments.platform)
@@ -190,21 +209,27 @@ def main():
         parser.error("--platform is for --publish; --source is for local preparation")
     if arguments.manifests_only and arguments.output is None:
         parser.error("--manifests-only requires a separate --output directory")
+    scheme = urlsplit(arguments.public_origin or "http://localhost").scheme
+    if any(urlsplit(value).scheme != scheme for value in arguments.browser_origin):
+        parser.error("--browser-origin must use the same scheme as --public-origin (default http)")
     output = (arguments.output or OUTPUT).expanduser().resolve()
     if output.name != "autogpt":
         parser.error("--output must end in /autogpt so internal links resolve")
-    images = PUBLISHED if arguments.published else LOCAL
+    if arguments.published:
+        images = PUBLISHED if arguments.browser_origin else BASE_IMAGES
+    else:
+        images = LOCAL
     if output.exists():
         if not ((output / ".stack").is_file() and (output / ".block").is_file()):
             parser.error(f"{output} already exists and is not a prepared Block Stack")
         manifest = json.loads((output / ".block").read_text())
         if f"{manifest['image']['name']}:{manifest['image']['version']}" != images[0]:
             parser.error(f"{output} uses a different image; use --output in a new directory")
-        if arguments.public_origin:
-            existing = next((entry["value"] for entry in manifest.get("env", [])
-                             if entry["key"] == PUBLIC_URL), None)
-            if existing != arguments.public_origin:
-                parser.error(f"{output} uses a different origin; use --output in a new directory")
+        values = {entry["key"]: entry["value"] for entry in manifest.get("env", [])}
+        if arguments.public_origin and values.get(PUBLIC_URL) != arguments.public_origin:
+            parser.error(f"{output} uses a different origin; use --output in a new directory")
+        if arguments.browser_origin and values.get(BROWSER_ORIGINS) != ",".join(arguments.browser_origin):
+            parser.error(f"{output} uses a different browser allowlist; use --output in a new directory")
         print(f"Existing Block Stack: {output}")
         return
     os.umask(0o077)
@@ -218,7 +243,7 @@ def main():
             build(source)
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=output.parent) as staging:
         root = Path(staging) / output.name
-        compose(root, images, arguments.public_origin)
+        compose(root, images, arguments.public_origin, arguments.browser_origin)
         root.rename(output)
     print(f"Block Stack prepared: {output}")
 

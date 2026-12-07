@@ -77,6 +77,29 @@ providers may require a registered HTTPS redirect URL; setting the public
 origin does not remove that requirement. Use the exact configured origin
 throughout login and onboarding rather than switching between IP and domain.
 
+### Multiple browser origins
+
+The request-origin image variant lets AutoGPT use the browser's approved
+origin for login and integration callbacks. It records the approved origin
+when OAuth starts and reuses it for the code exchange. The configured public
+origin is still the fallback and JWT issuer. The browser origins must all use
+the same HTTP or HTTPS scheme because the app uses one session cookie policy.
+
+Build and publish the patched images from this checkout first (see below),
+then declare the AutoGPT origins when preparing the manifests:
+
+```sh
+python3 prepare.py --published --output "$HOME/autogpt-config/autogpt" --public-origin https://agents.example.com --browser-origin https://agents-alt.example.com
+sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy "$HOME/autogpt-config/autogpt" 0.0.0.0
+```
+
+Repeat `--browser-origin` to allow additional IP or domain origins. The
+reverse proxy must keep the original host and must not pass through
+client-supplied forwarding headers unchanged. Register each callback URL
+with the OAuth provider. Binding to `0.0.0.0` doesn't authorize arbitrary
+hosts. The direct GitHub example still references the prior published
+images until the patched image variant is released.
+
 On this single-node preview, the Swarm DNS VIP can hide the caller's task IP.
 The router then returns the destination address without the TCP port metadata
 needed to open Web's auth links. Run these commands on the Swarm manager to
@@ -128,9 +151,9 @@ docker login
 python3 prepare.py --publish --platform linux/amd64
 ```
 
-The frontend uses `microstacks/autogpt-web:sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-routes-v1`.
-The backend keeps its existing tag,
-`microstacks/autogpt-backend:sha-835eab3dfedacd392c73bd48cbdee6ef4187d926`.
+The publisher adds `-origins-v1` to the existing commit-based frontend and
+backend tags. Preparing with `--published --browser-origin` selects these
+images; `--published` alone still uses the original tags.
 
 The publisher uses the exact AutoGPT commit, preserves the upstream license
 files, records the commit in OCI metadata, and reports the verified registry
