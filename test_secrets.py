@@ -49,6 +49,8 @@ class StartupSecretsTest(unittest.TestCase):
                     "UNSUBSCRIBE_SECRET_KEY", "BAN_RECORD_HASH_KEY", "BETTER_AUTH_SECRET"}
         for location, data in blocks.items():
             for entry in data.get("env", []):
+                if entry["key"] == "BEHAVE_AS":
+                    self.assertEqual(entry["value"], "local", location)
                 if entry["key"] not in required:
                     continue
                 url = urlsplit(entry["value"])

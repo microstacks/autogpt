@@ -30,7 +30,7 @@
     },
     {
       "key": "BEHAVE_AS",
-      "value": "LOCAL"
+      "value": "local"
     },
     {
       "key": "DATABASE_URL",
