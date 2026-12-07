@@ -14,12 +14,31 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from prepare import PLATFORMS, image_platforms, publish_image, publish_platforms
+from prepare import (
+    PLATFORMS,
+    PUBLISHED,
+    REPOSITORY,
+    image_platforms,
+    manifests,
+    publish_image,
+    publish_platforms,
+)
 
 
 class PublishImageTest(unittest.TestCase):
     image = "microstacks/autogpt-web:example"
     repository = "microstacks/autogpt-web"
+
+    def test_manifests_use_the_published_image_versions(self):
+        images = dict(image.rsplit(":", 1) for image in PUBLISHED)
+        found = set()
+        for path in (REPOSITORY / ".block", *manifests(REPOSITORY)):
+            image = json.loads(path.read_text())["image"]
+            if image["name"] in images:
+                found.add(image["name"])
+                with self.subTest(path=path):
+                    self.assertEqual(image["version"], images[image["name"]])
+        self.assertEqual(found, images.keys())
 
     def test_only_supported_linux_platforms(self):
         self.assertEqual(publish_platforms("linux/amd64,linux/arm64"), PLATFORMS)

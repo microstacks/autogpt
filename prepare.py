@@ -24,10 +24,11 @@ VERSION = "0.12.2"
 REVISION = "835eab3dfedacd392c73bd48cbdee6ef4187d926"
 TAG = f"sha-{REVISION}"
 WEB_TAG = f"{TAG}-routes-v1-origins-v1-wildcard-v1"
+BACKEND_TAG = f"{TAG}-origins-v1-wildcard-v1-chatgpt-device-v1"
 ORIGIN = "https://github.com/Significant-Gravitas/AutoGPT"
 ARCHIVE = f"https://codeload.github.com/Significant-Gravitas/AutoGPT/tar.gz/{REVISION}"
 OUTPUT = Path.home() / ".local/share/microstacks/examples/autogpt"
-PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}-origins-v1-wildcard-v1")
+PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{BACKEND_TAG}")
 LOCAL = tuple(f"localhost/{image}" for image in PUBLISHED)
 PLATFORMS = ("linux/amd64", "linux/arm64")
 REPOSITORY = Path(__file__).resolve().parent
@@ -107,6 +108,8 @@ def dockerfiles(source):
     subprocess.run(["git", "apply", str(REPOSITORY / "patches/request-origin.patch")],
                    cwd=source, check=True)
     subprocess.run(["git", "apply", str(REPOSITORY / "patches/wildcard-ingress.patch")],
+                   cwd=source, check=True)
+    subprocess.run(["git", "apply", str(REPOSITORY / "patches/chatgpt-device-origin.patch")],
                    cwd=source, check=True)
     backend = source / "autogpt_platform/backend/Dockerfile"
     frontend = source / "autogpt_platform/frontend/Dockerfile"

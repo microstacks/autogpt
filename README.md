@@ -84,10 +84,14 @@ sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview
 ```
 
 Open the host's IP or domain. Local password signup and login stay on that
-origin; the app does not register it from the request. A site administrator
-can set the public URL in **Admin Settings** for integration OAuth and auth
-email links. The URL is stored in the app's Postgres database. A normal signup
-does not create a site administrator.
+origin; the app does not register it from the request. A regular user can
+select **Connect ChatGPT** and complete device verification without an admin
+account or a saved Public URL. After connecting, select ChatGPT in a new
+conversation and send a test message.
+
+A site administrator can set **Public URL** in **Admin Settings** for
+providers that require a browser redirect and for auth email links. The app
+stores that URL in Postgres. A normal signup does not create an administrator.
 
 Use the default HTTP mode only for testing on a trusted network. For
 production HTTPS, configure the public origin and TLS explicitly as described
@@ -167,8 +171,9 @@ docker buildx create --name autogpt-images --driver docker-container --bootstrap
 BUILDX_BUILDER=autogpt-images python3 prepare.py --publish
 ```
 
-The publisher uses `-wildcard-v1` commit-based tags for the frontend and backend.
-Direct GitHub deployment and `prepare.py --published` use those same tags.
+The publisher keeps the `-wildcard-v1` frontend image and uses a new
+`-wildcard-v1-chatgpt-device-v1` backend tag. Direct GitHub deployment and
+`prepare.py --published` use those same tags.
 
 The publisher uses the exact AutoGPT commit, preserves the upstream license
 files, records the commit in OCI metadata, and verifies both registry indexes.

@@ -3,7 +3,7 @@
   "type": "component",
   "image": {
     "name": "microstacks/autogpt-backend",
-    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-origins-v1-wildcard-v1"
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-origins-v1-wildcard-v1-chatgpt-device-v1"
   },
   "mode": "absolute",
   "health": {

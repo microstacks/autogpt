@@ -1,0 +1,204 @@
+diff --git a/autogpt_platform/backend/backend/api/features/integrations/codex_test.py b/autogpt_platform/backend/backend/api/features/integrations/codex_test.py
+index 89b985f..3bc0ed4 100644
+--- a/autogpt_platform/backend/backend/api/features/integrations/codex_test.py
++++ b/autogpt_platform/backend/backend/api/features/integrations/codex_test.py
+@@ -22,6 +22,7 @@ from backend.api.features.integrations.codex import (
+ )
+ from backend.api.features.integrations.router import router
+ from backend.data.model import OAuth2Credentials, OAuthState
++from backend.integrations.codex.access import enforce_codex_access_http
+ from backend.integrations.codex.chatgpt_auth import CodexAuthError
+ from backend.integrations.codex.models import (
+     CodexAccountSnapshot,
+@@ -33,6 +34,8 @@ from backend.integrations.oauth.refresh_failure import (
+     CredentialsNeedReconnectError,
+     ReconnectRequired,
+ )
++from backend.util.entitlements import settings as entitlement_settings
++from backend.util.settings import BehaveAs
+ 
+ app = fastapi.FastAPI()
+ app.include_router(router)
+@@ -102,7 +105,19 @@ def test_codex_routes_accept_current_and_legacy_refresh_ownership(strategy: str)
+     assert _is_codex_lease(lease)
+ 
+ 
+-def test_codex_login_reuses_generic_oauth_contract():
++@pytest.mark.parametrize(
++    ("wildcard", "expected_origin"), [("false", "http://localhost:3000"), ("true", "")]
++)
++def test_codex_login_reuses_generic_oauth_contract(
++    monkeypatch, wildcard, expected_origin
++):
++    monkeypatch.setenv("AUTOGPT_WILDCARD_INGRESS", wildcard)
++    if wildcard == "true":
++        monkeypatch.setattr(entitlement_settings.config, "behave_as", BehaveAs.LOCAL)
++        monkeypatch.setattr(
++            "backend.api.features.integrations.router.enforce_codex_access_http",
++            enforce_codex_access_http,
++        )
+     login = CodexDeviceLogin(
+         login_id="login-123",
+         verification_url="https://auth.openai.com/codex/device",
+@@ -114,21 +129,30 @@ def test_codex_login_reuses_generic_oauth_contract():
+         ) as coordinator,
+         patch("backend.api.features.integrations.router.creds_manager") as manager,
+         patch("backend.api.features.integrations.router.settings") as settings,
++        patch(
++            "backend.api.features.integrations.router.read_self_hosted_origin",
++            new_callable=AsyncMock,
++            return_value=None,
++        ) as read_public_url,
+     ):
+-        settings.config.frontend_base_url = "http://localhost:3000"
++        settings.config.frontend_base_url = expected_origin
+         settings.config.codex_login_timeout_seconds = 900
+         coordinator.start = AsyncMock(return_value=login)
+         manager.store.store_state_token = AsyncMock(
+             return_value=("state-123", "unused-challenge")
+         )
+ 
+-        response = client.get("/codex/login")
++        response = client.get(
++            "/codex/login",
++            headers={"X-AutoGPT-Browser-Origin": "https://untrusted.example"},
++        )
+ 
+     assert response.status_code == 200
++    read_public_url.assert_not_awaited()
+     payload = response.json()
+     assert payload["state_token"] == "state-123"
+     assert payload["login_url"].startswith(
+-        "http://localhost:3000/api/proxy/api/integrations/codex/device-login/login-123#"
++        f"{expected_origin}/api/proxy/api/integrations/codex/device-login/login-123#"
+     )
+     assert payload["cancel_url"] == (
+         "/api/proxy/api/integrations/codex/device-login/login-123/cancel"
+@@ -145,6 +169,20 @@ def test_codex_login_reuses_generic_oauth_contract():
+     )
+ 
+ 
++@pytest.mark.parametrize("path", ["/github/login", "/codex/login?client=native"])
++def test_wildcard_callback_clients_still_require_public_url(monkeypatch, path):
++    monkeypatch.setenv("AUTOGPT_WILDCARD_INGRESS", "true")
++    with patch(
++        "backend.api.features.integrations.router.read_self_hosted_origin",
++        new_callable=AsyncMock,
++        return_value=None,
++    ) as read_public_url:
++        response = client.get(path)
++
++    assert response.status_code == 409
++    read_public_url.assert_awaited_once()
++
++
+ def test_codex_login_start_failure_is_sanitized(caplog):
+     with (
+         patch(
+@@ -196,7 +234,9 @@ def test_codex_login_preserves_state_store_error_when_cancel_fails():
+     coordinator.cancel.assert_awaited_once_with(TEST_USER_ID, "login-123")
+ 
+ 
+-def test_codex_login_rejects_user_without_required_plan():
++@pytest.mark.parametrize("wildcard", ["false", "true"])
++def test_codex_login_rejects_user_without_required_plan(monkeypatch, wildcard):
++    monkeypatch.setenv("AUTOGPT_WILDCARD_INGRESS", wildcard)
+     gate = AsyncMock(
+         side_effect=fastapi.HTTPException(
+             status_code=402,
+@@ -227,7 +267,9 @@ def test_codex_login_rejects_user_without_required_plan():
+     manager.store.store_state_token.assert_not_awaited()
+ 
+ 
+-def test_codex_callback_persists_one_safe_credential():
++@pytest.mark.parametrize("wildcard", ["false", "true"])
++def test_codex_callback_persists_one_safe_credential(monkeypatch, wildcard):
++    monkeypatch.setenv("AUTOGPT_WILDCARD_INGRESS", wildcard)
+     credentials = _credentials()
+     with (
+         patch(
+@@ -238,6 +280,11 @@ def test_codex_callback_persists_one_safe_credential():
+             "backend.api.features.integrations.router."
+             "resume_after_reconnect_in_background"
+         ) as resume,
++        patch(
++            "backend.api.features.integrations.router.read_self_hosted_origin",
++            new_callable=AsyncMock,
++            return_value=None,
++        ) as read_public_url,
+     ):
+         manager.store.verify_state_token = AsyncMock(return_value=_oauth_state())
+         coordinator.complete = AsyncMock(return_value=credentials)
+@@ -248,6 +295,7 @@ def test_codex_callback_persists_one_safe_credential():
+         )
+ 
+     assert response.status_code == 200
++    read_public_url.assert_not_awaited()
+     # Signing in again is the fix for a scheduled chat paused on ChatGPT.
+     resume.assert_called_once()
+     assert resume.call_args.args[1] == "codex"
+diff --git a/autogpt_platform/backend/backend/api/features/integrations/router.py b/autogpt_platform/backend/backend/api/features/integrations/router.py
+index 7de8fe4..a74c272 100644
+--- a/autogpt_platform/backend/backend/api/features/integrations/router.py
++++ b/autogpt_platform/backend/backend/api/features/integrations/router.py
+@@ -222,19 +222,26 @@ async def login(
+     request_origin: Annotated[str | None, Header(alias=BROWSER_ORIGIN_HEADER)] = None,
+ ) -> LoginResponse:
+     if wildcard_ingress_enabled():
+-        origin = await read_self_hosted_origin()
+-        if not origin:
+-            raise HTTPException(409, "Set the public URL in Admin Settings first")
++        if provider == ProviderName.CODEX and client != "native":
++            # The browser opens a local device page; OpenAI never redirects
++            # back to this instance. Do not derive a URL from request headers.
++            origin = ""
++        else:
++            origin = await read_self_hosted_origin()
++            if not origin:
++                raise HTTPException(409, "Set the public URL in Admin Settings first")
+     else:
+         origin = (
+             browser_origin(request_origin, settings.config.frontend_base_url)
+             if client != "native"
+             else None
+         )
+-    origin_options = {"frontend_origin": origin} if origin else {}
++    origin_options = {"frontend_origin": origin} if origin is not None else {}
+     if provider == ProviderName.CODEX:
+         await enforce_codex_access_http(user_id)
+-        return await _start_codex_login(user_id, scopes, credential_id, **origin_options)
++        return await _start_codex_login(
++            user_id, scopes, credential_id, **origin_options
++        )
+ 
+     handler = _get_provider_oauth_handler(provider, **origin_options)
+ 
+@@ -278,12 +285,13 @@ async def _start_codex_login(
+         )
+     if credential_id:
+         await _prepare_scope_upgrade(user_id, ProviderName.CODEX, credential_id, [])
+-    frontend_base_url = frontend_origin or settings.config.frontend_base_url
+-    if not frontend_base_url:
+-        raise HTTPException(
+-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+-            detail="Frontend base URL is not configured",
+-        )
++    if frontend_origin is None:
++        frontend_origin = settings.config.frontend_base_url
++        if not frontend_origin:
++            raise HTTPException(
++                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
++                detail="Frontend base URL is not configured",
++            )
+     try:
+         login_attempt = await codex_login_coordinator.start(user_id)
+     except CodexLoginPendingError:
+@@ -318,7 +326,7 @@ async def _start_codex_login(
+         raise
+ 
+     return LoginResponse(
+-        login_url=build_device_login_url(frontend_base_url, login_attempt, state_token),
++        login_url=build_device_login_url(frontend_origin, login_attempt, state_token),
+         state_token=state_token,
+         cancel_url=build_device_login_cancel_url(login_attempt),
+     )
