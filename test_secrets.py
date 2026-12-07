@@ -110,5 +110,46 @@ class MountedRoutesTest(unittest.TestCase):
         self.assertIn("NEXT_PUBLIC_AGPT_WS_SERVER_URL=/ws", public)
 
 
+class BackendStartupTest(unittest.TestCase):
+    def test_backend_wrappers_execute_their_role_after_readiness(self):
+        roles = {
+            "rest": ["rest"],
+            "ws": ["ws"],
+            "rest/catalog": ["publish-skills-catalog", "--skip-missing-preloads"],
+            "rest/copilot": ["python", "-u", "-m", "backend.copilot.executor"],
+            "rest/database": ["db"],
+            "rest/executor": ["executor"],
+            "rest/linking": ["platform-linking-manager"],
+            "rest/notification": ["notification"],
+            "rest/scheduler": ["scheduler"],
+        }
+        stub = """#!/bin/sh
+if [ "${1-}" = "-c" ]; then
+    : > "$READY"
+    exit 0
+fi
+test -f "$READY" || exit 1
+printf '%s\\n' "${0##*/}" "$@"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp)
+            ready = bin_dir / "ready"
+            env = dict(os.environ, READY=str(ready), PATH=tmp + os.pathsep + os.defpath)
+            for binary in {"python", *(argv[0] for argv in roles.values())}:
+                file = bin_dir / binary
+                file.write_text(stub, encoding="utf-8")
+                file.chmod(0o755)
+            for path, argv in roles.items():
+                with self.subTest(path=path):
+                    ready.unlink(missing_ok=True)
+                    data = json.loads((REPOSITORY / path / ".block").read_text(encoding="utf-8"))
+                    self.assertEqual(len(data["args"]), 2)
+                    self.assertNotIn("$@", data["args"][1])
+                    result = subprocess.run(data["command"] + data["args"],
+                                            env=env, check=True, capture_output=True,
+                                            text=True, timeout=5)
+                    self.assertEqual(result.stdout.splitlines(), argv)
+
+
 if __name__ == "__main__":
     unittest.main()
