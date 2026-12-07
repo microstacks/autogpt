@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "microstacks/autogpt-backend",
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "rest",
+  "path": "/ws/rest",
+  "rank": 2,
+  "endpoints": [
+    {
+      "port": 8006,
+      "protocol": "tcp"
+    }
+  ],
+  "link": "autogpt/rest"
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "redis",
+    "version": "7"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "redis",
+  "path": "/rest/database/redis",
+  "rank": 2,
+  "endpoints": [
+    {
+      "port": 17000,
+      "protocol": "tcp"
+    }
+  ],
+  "link": "autogpt/rest/redis"
+}

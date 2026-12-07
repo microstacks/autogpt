@@ -18,5 +18,5 @@
       "protocol": "tcp"
     }
   ],
-  "link": "autogpt/api/schema"
+  "link": "autogpt/rest/schema"
 }

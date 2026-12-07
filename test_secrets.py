@@ -67,5 +67,48 @@ class StartupSecretsTest(unittest.TestCase):
             f"/{image['name']}:{image['version']}".encode()).hexdigest())
 
 
+class MountedRoutesTest(unittest.TestCase):
+    def test_routes_and_links(self):
+        blocks = {}
+        for file in (REPOSITORY / ".block", *manifests(REPOSITORY)):
+            data = json.loads(file.read_text(encoding="utf-8"))
+            folder = file.parent.relative_to(REPOSITORY)
+            path = "/" if folder == Path(".") else f"/{folder.as_posix()}"
+            self.assertEqual(data["path"], path)
+            blocks[path] = data
+
+        for entry in blocks.values():
+            target = entry.get("link")
+            if target:
+                self.assertTrue(target.startswith("autogpt/"))
+                self.assertIn(target.removeprefix("autogpt"), blocks)
+            self.assertFalse(any("router" in endpoint for endpoint in entry.get("endpoints", [])))
+
+        for path, port, mode in (("/", 3000, "relative"), ("/rest", 8006, "relative"),
+                                 ("/ws", 8001, "absolute")):
+            self.assertEqual(blocks[path]["type"], "component")
+            self.assertEqual(blocks[path]["mode"], mode)
+            self.assertEqual(blocks[path]["endpoints"], [{"port": port, "protocol": "tcp"}])
+        self.assertNotIn("/api", blocks)
+        self.assertNotIn("/events", blocks)
+
+        frontend = {item["key"]: item["value"] for item in blocks["/"]["env"]}
+        self.assertEqual(frontend["AGPT_SERVER_URL"], "http://127.0.0.1/rest/api")
+        self.assertEqual(frontend["AGPT_WS_SERVER_URL"], "ws://127.0.0.1/ws")
+        for path in ("/rest", "/ws"):
+            backend = {item["key"]: item["value"] for item in blocks[path]["env"]}
+            self.assertEqual(backend["JWT_JWKS_URL"], "http://127.0.0.1/api/auth/jwks")
+
+        gateway = json.loads((REPOSITORY / ".stack").read_text(encoding="utf-8"))
+        command = gateway["args"][1]
+        self.assertEqual(command.count("reverse_proxy"), 1)
+        self.assertIn("reverse_proxy 127.0.0.1:80", command)
+        self.assertIn("keepalive off", command)
+
+        public = (REPOSITORY / "prepare.py").read_text(encoding="utf-8")
+        self.assertIn("NEXT_PUBLIC_AGPT_SERVER_URL=/rest/api", public)
+        self.assertIn("NEXT_PUBLIC_AGPT_WS_SERVER_URL=/ws", public)
+
+
 if __name__ == "__main__":
     unittest.main()

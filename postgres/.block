@@ -18,5 +18,5 @@
       "protocol": "tcp"
     }
   ],
-  "link": "autogpt/api/postgres"
+  "link": "autogpt/rest/postgres"
 }

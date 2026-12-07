@@ -3,7 +3,7 @@
   "type": "component",
   "image": {
     "name": "microstacks/autogpt-web",
-    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926"
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-routes-v1"
   },
   "mode": "relative",
   "health": {
@@ -12,7 +12,7 @@
   "name": "/",
   "path": "/",
   "rank": 1,
-  "hash": "e2f622bfba85ba83ed2b547cc6835417",
+  "hash": "e6cf49b3a5ce3ad3a3979ddb20e4f16f",
   "command": [
     "/bin/sh"
   ],
@@ -23,8 +23,7 @@
   "endpoints": [
     {
       "port": 3000,
-      "protocol": "tcp",
-      "virtual": 3000
+      "protocol": "tcp"
     }
   ],
   "env": [
@@ -50,11 +49,11 @@
     },
     {
       "key": "AGPT_SERVER_URL",
-      "value": "http://127.0.0.1:8006/api"
+      "value": "http://127.0.0.1/rest/api"
     },
     {
       "key": "AGPT_WS_SERVER_URL",
-      "value": "ws://127.0.0.1:8001/ws"
+      "value": "ws://127.0.0.1/ws"
     },
     {
       "key": "HOSTNAME",

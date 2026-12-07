@@ -14,7 +14,7 @@
   ],
   "args": [
     "-ec",
-    "cat >/tmp/Caddyfile <<'CADDY'\n:80 {\n    @websocket path /_agpt/ws /_agpt/ws/\n    handle @websocket {\n        rewrite * /ws\n        reverse_proxy 127.0.0.1:8001\n    }\n    @api path /_agpt/api /_agpt/api/*\n    handle @api {\n        uri strip_prefix /_agpt\n        reverse_proxy 127.0.0.1:8006\n    }\n    handle {\n        reverse_proxy 127.0.0.1:3000\n    }\n}\nCADDY\nexec caddy run --config /tmp/Caddyfile --adapter caddyfile"
+    "cat >/tmp/Caddyfile <<'CADDY'\n:80 {\n    reverse_proxy 127.0.0.1:80 {\n        transport http {\n            keepalive off\n        }\n    }\n}\nCADDY\nexec caddy run --config /tmp/Caddyfile --adapter caddyfile"
   ],
   "endpoints": [
     {

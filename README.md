@@ -14,12 +14,12 @@ The repository root is a deployable Block Stack. It contains secret references,
 not credential values.
 
 ```text
-Router: Caddy (HTTP, REST and WebSocket routing)
+Router: Caddy (one upstream to Microstacks)
 /                         Next.js and Better Auth
 |-- secrets               Generates and retains startup secrets
-|-- postgres              -> /api/postgres
-|-- schema                -> /api/schema (startup readiness)
-|-- api                   REST API
+|-- postgres              -> /rest/postgres
+|-- schema                -> /rest/schema (startup readiness)
+|-- rest                  REST API
 |   |-- postgres          PostgreSQL with pgvector
 |   |-- redis             One Redis Cluster shard for a local trial
 |   |-- rabbitmq          Work queues
@@ -33,21 +33,21 @@ Router: Caddy (HTTP, REST and WebSocket routing)
 |   |-- notification      Notification worker
 |   |-- linking           Account linking
 |   `-- catalog           Startup catalog sync job
-`-- events                WebSocket API
-    `-- redis             -> /api/redis
+`-- ws                    WebSocket API
+    `-- redis             -> /rest/redis
 ```
 
-Caddy uses three virtual endpoints: the root on port 3000, the REST API on
-8006, and WebSockets on 8001. Only the two backend endpoints opt in to being
-reachable by the router. The database, queues, and workers are not routed
-by Caddy.
+Caddy forwards to one loopback listener. Microstacks routes `/rest/api/*` to
+the REST component after stripping `/rest`, and it forwards `/ws` unchanged
+to the WebSocket component. The frontend owns `/` and its own `/api/*`
+routes. The database, queues, and workers are not exposed by the router.
 
 ## Deploy
 
-Use a Linux x86-64 Swarm manager with a Shell build that supports
-`"router": true` on Block Stack endpoints and preserves explicit virtual
-component ports. The rolling alpha without those changes cannot serve all
-AutoGPT routes.
+Use a Linux x86-64 Swarm manager and an Overlay image that supports startup
+secrets. This layout uses ordinary component mounts and does not require a
+special Shell build. Publish the routed frontend image before deploying it
+from GitHub.
 
 ```sh
 sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-secrets-preview stack deploy github.com/microstacks/autogpt
@@ -75,10 +75,9 @@ docker login
 python3 prepare.py --publish --platform linux/amd64
 ```
 
-Both images use the same tag, `sha-835eab3dfedacd392c73bd48cbdee6ef4187d926`:
-
-- `microstacks/autogpt-web`
-- `microstacks/autogpt-backend`
+The frontend uses `microstacks/autogpt-web:sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-routes-v1`.
+The backend keeps its existing tag,
+`microstacks/autogpt-backend:sha-835eab3dfedacd392c73bd48cbdee6ef4187d926`.
 
 The publisher uses the exact AutoGPT commit, preserves the upstream license
 files, records the commit in OCI metadata, and reports the verified registry

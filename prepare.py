@@ -20,10 +20,11 @@ import urllib.request
 VERSION = "0.12.2"
 REVISION = "835eab3dfedacd392c73bd48cbdee6ef4187d926"
 TAG = f"sha-{REVISION}"
+WEB_TAG = f"{TAG}-routes-v1"
 ORIGIN = "https://github.com/Significant-Gravitas/AutoGPT"
 ARCHIVE = f"https://codeload.github.com/Significant-Gravitas/AutoGPT/tar.gz/{REVISION}"
 OUTPUT = Path.home() / ".local/share/microstacks/examples/autogpt"
-PUBLISHED = (f"microstacks/autogpt-web:{TAG}", f"microstacks/autogpt-backend:{TAG}")
+PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}")
 LOCAL = tuple(f"localhost/{image}" for image in PUBLISHED)
 REPOSITORY = Path(__file__).resolve().parent
 
@@ -62,8 +63,8 @@ def dockerfiles(source):
     if content.count(marker) != 1:
         raise RuntimeError("unexpected upstream frontend Dockerfile")
     content = content.replace(marker, marker + """
-ENV NEXT_PUBLIC_AGPT_SERVER_URL=/_agpt/api \\
-    NEXT_PUBLIC_AGPT_WS_SERVER_URL=/_agpt/ws \\
+ENV NEXT_PUBLIC_AGPT_SERVER_URL=/rest/api \\
+    NEXT_PUBLIC_AGPT_WS_SERVER_URL=/ws \\
     NEXT_PUBLIC_FRONTEND_BASE_URL="" \\
     NEXT_PUBLIC_APP_ENV=local \\
     NEXT_PUBLIC_BEHAVE_AS=LOCAL \\

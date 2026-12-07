@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "microstacks/autogpt-backend",
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "database",
+  "path": "/rest/scheduler/database",
+  "rank": 2,
+  "endpoints": [
+    {
+      "port": 8005,
+      "protocol": "tcp"
+    }
+  ],
+  "link": "autogpt/rest/database"
+}

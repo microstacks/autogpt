@@ -1,0 +1,160 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "microstacks/autogpt-backend",
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "notification",
+  "path": "/rest/notification",
+  "rank": 2,
+  "command": [
+    "/bin/sh"
+  ],
+  "args": [
+    "-ec",
+    "until python -c 'from urllib.request import urlopen; urlopen(\"http://127.0.0.1:18765/\", timeout=2).close()' 2>/dev/null; do sleep 2; done; exec \"$@\"",
+    "--",
+    "notification"
+  ],
+  "endpoints": [
+    {
+      "port": 8007,
+      "protocol": "tcp"
+    }
+  ],
+  "env": [
+    {
+      "key": "com.microstacks.block.bind",
+      "value": "true"
+    },
+    {
+      "key": "APP_ENV",
+      "value": "local"
+    },
+    {
+      "key": "BEHAVE_AS",
+      "value": "LOCAL"
+    },
+    {
+      "key": "DATABASE_URL",
+      "value": "secret://127.0.0.1:7373/prisma-url"
+    },
+    {
+      "key": "DIRECT_URL",
+      "value": "secret://127.0.0.1:7373/prisma-url"
+    },
+    {
+      "key": "FRONTEND_BASE_URL",
+      "value": "http://autogpt.microstacks.local"
+    },
+    {
+      "key": "PLATFORM_BASE_URL",
+      "value": "http://autogpt.microstacks.local/rest"
+    },
+    {
+      "key": "JWT_JWKS_URL",
+      "value": "http://127.0.0.1/api/auth/jwks"
+    },
+    {
+      "key": "REDIS_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "REDIS_PORT",
+      "value": "17000"
+    },
+    {
+      "key": "REDIS_PASSWORD",
+      "value": "secret://127.0.0.1:7373/redis-password"
+    },
+    {
+      "key": "RABBITMQ_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "RABBITMQ_DEFAULT_USER",
+      "value": "autogpt"
+    },
+    {
+      "key": "RABBITMQ_DEFAULT_PASS",
+      "value": "secret://127.0.0.1:7373/rabbitmq-password"
+    },
+    {
+      "key": "GRAPHITI_FALKORDB_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "GRAPHITI_FALKORDB_PORT",
+      "value": "6379"
+    },
+    {
+      "key": "GRAPHITI_FALKORDB_PASSWORD",
+      "value": "secret://127.0.0.1:7373/falkordb-password"
+    },
+    {
+      "key": "CLAMAV_SERVICE_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "WORKSPACE_STORAGE_DIR",
+      "value": "/app/autogpt_platform/backend/workspaces"
+    },
+    {
+      "key": "PYRO_HOST",
+      "value": "0.0.0.0"
+    },
+    {
+      "key": "ENCRYPTION_KEY",
+      "value": "secret://127.0.0.1:7373/encryption-key"
+    },
+    {
+      "key": "UNSUBSCRIBE_SECRET_KEY",
+      "value": "secret://127.0.0.1:7373/unsubscribe-secret-key"
+    },
+    {
+      "key": "BAN_RECORD_HASH_KEY",
+      "value": "secret://127.0.0.1:7373/ban-record-hash-key"
+    },
+    {
+      "key": "AGENTSERVER_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "DATABASEMANAGER_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "EXECUTIONMANAGER_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "SCHEDULER_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "NOTIFICATIONMANAGER_HOST",
+      "value": "127.0.0.1"
+    },
+    {
+      "key": "PLATFORMLINKINGMANAGER_HOST",
+      "value": "127.0.0.1"
+    }
+  ],
+  "volumes": [
+    {
+      "type": "volume",
+      "source": "autogpt-workspaces",
+      "target": "/app/autogpt_platform/backend/workspaces"
+    },
+    {
+      "type": "volume",
+      "source": "autogpt-media",
+      "target": "/app/autogpt_platform/backend/store-media"
+    }
+  ]
+}

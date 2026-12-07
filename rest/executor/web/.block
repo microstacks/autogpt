@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "type": "service",
+  "image": {
+    "name": "microstacks/autogpt-web",
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-routes-v1"
+  },
+  "mode": "relative",
+  "health": {
+    "disabled": true
+  },
+  "name": "web",
+  "path": "/rest/executor/web",
+  "rank": 2,
+  "endpoints": [
+    {
+      "port": 3000,
+      "protocol": "tcp"
+    }
+  ],
+  "link": "autogpt/"
+}
