@@ -48,8 +48,8 @@ the router.
 ## Deploy
 
 Use a Linux x86-64 Swarm manager and an Overlay image that supports startup
-secrets and dedicated TCP links. Publish the routed frontend image before
-deploying it from GitHub.
+secrets and dedicated TCP links. Deploying from GitHub pulls the published
+frontend and backend images.
 
 ```sh
 sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt
@@ -85,8 +85,7 @@ when OAuth starts and reuses it for the code exchange. The configured public
 origin is still the fallback and JWT issuer. The browser origins must all use
 the same HTTP or HTTPS scheme because the app uses one session cookie policy.
 
-Build and publish the patched images from this checkout first (see below),
-then declare the AutoGPT origins when preparing the manifests:
+For multiple origins, declare them when preparing a local copy of the manifests:
 
 ```sh
 python3 prepare.py --published --output "$HOME/autogpt-config/autogpt" --public-origin https://agents.example.com --browser-origin https://agents-alt.example.com
@@ -97,8 +96,8 @@ Repeat `--browser-origin` to allow additional IP or domain origins. The
 reverse proxy must keep the original host and must not pass through
 client-supplied forwarding headers unchanged. Register each callback URL
 with the OAuth provider. Binding to `0.0.0.0` doesn't authorize arbitrary
-hosts. The direct GitHub example still references the prior published
-images until the patched image variant is released.
+hosts. For a single public IP, the direct GitHub deployment above does not
+require preparing manifests.
 
 On this single-node preview, the Swarm DNS VIP can hide the caller's task IP.
 The router then returns the destination address without the TCP port metadata
@@ -151,9 +150,8 @@ docker login
 python3 prepare.py --publish --platform linux/amd64
 ```
 
-The publisher adds `-origins-v1` to the existing commit-based frontend and
-backend tags. Preparing with `--published --browser-origin` selects these
-images; `--published` alone still uses the original tags.
+The publisher uses `-origins-v1` commit-based tags for the frontend and backend.
+Direct GitHub deployment and `prepare.py --published` use those same tags.
 
 The publisher uses the exact AutoGPT commit, preserves the upstream license
 files, records the commit in OCI metadata, and reports the verified registry

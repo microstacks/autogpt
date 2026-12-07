@@ -118,6 +118,16 @@ class MountedRoutesTest(unittest.TestCase):
 
 
 class PublicOriginTest(unittest.TestCase):
+    def test_github_manifests_use_the_published_images(self):
+        expected = dict(image.rsplit(":", 1) for image in PUBLISHED)
+        seen = set()
+        for file in (REPOSITORY / ".block", *manifests(REPOSITORY)):
+            image = json.loads(file.read_text(encoding="utf-8"))["image"]
+            if image["name"] in expected:
+                self.assertEqual(image["version"], expected[image["name"]], file)
+                seen.add(image["name"])
+        self.assertEqual(seen, set(expected))
+
     def test_provider_urls_share_a_deployment_origin(self):
         web = json.loads((REPOSITORY / ".block").read_text(encoding="utf-8"))
         values = {entry["key"]: entry["value"] for entry in web["env"]}

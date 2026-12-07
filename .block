@@ -3,7 +3,7 @@
   "type": "component",
   "image": {
     "name": "microstacks/autogpt-web",
-    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-routes-v1"
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-routes-v1-origins-v1"
   },
   "mode": "relative",
   "health": {
@@ -12,7 +12,7 @@
   "name": "/",
   "path": "/",
   "rank": 1,
-  "hash": "e6cf49b3a5ce3ad3a3979ddb20e4f16f",
+  "hash": "ba6188797474229ee1b98bf95c868e02",
   "command": [
     "/bin/sh"
   ],

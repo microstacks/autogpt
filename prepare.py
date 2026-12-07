@@ -23,12 +23,11 @@ from urllib.parse import urlsplit, urlunsplit
 VERSION = "0.12.2"
 REVISION = "835eab3dfedacd392c73bd48cbdee6ef4187d926"
 TAG = f"sha-{REVISION}"
-WEB_TAG = f"{TAG}-routes-v1"
+WEB_TAG = f"{TAG}-routes-v1-origins-v1"
 ORIGIN = "https://github.com/Significant-Gravitas/AutoGPT"
 ARCHIVE = f"https://codeload.github.com/Significant-Gravitas/AutoGPT/tar.gz/{REVISION}"
 OUTPUT = Path.home() / ".local/share/microstacks/examples/autogpt"
-BASE_IMAGES = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}")
-PUBLISHED = tuple(f"{image}-origins-v1" for image in BASE_IMAGES)
+PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}-origins-v1")
 LOCAL = tuple(f"localhost/{image}" for image in PUBLISHED)
 REPOSITORY = Path(__file__).resolve().parent
 PUBLIC_URL = "AUTOGPT_PUBLIC_URL"
@@ -74,7 +73,7 @@ def public_origin(value):
 
 
 def compose(root, images=LOCAL, origin=None, browser_origins=()):
-    image_names = dict(zip(BASE_IMAGES, images))
+    image_names = dict(zip(PUBLISHED, images))
     models = [{"key": key, "value": os.environ[key]} for key in ("OPEN_ROUTER_API_KEY", "OPENAI_API_KEY")
               if os.environ.get(key)]
     for source in (REPOSITORY / ".stack", REPOSITORY / ".block", *manifests(REPOSITORY)):
@@ -94,7 +93,7 @@ def compose(root, images=LOCAL, origin=None, browser_origins=()):
             manifest.setdefault("env", []).append(
                 {"key": BROWSER_ORIGINS, "value": ",".join(browser_origins)}
             )
-        if published == BASE_IMAGES[1] and not manifest.get("link") and models:
+        if published == PUBLISHED[1] and not manifest.get("link") and models:
             manifest.setdefault("env", []).extend(models)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -215,10 +214,7 @@ def main():
     output = (arguments.output or OUTPUT).expanduser().resolve()
     if output.name != "autogpt":
         parser.error("--output must end in /autogpt so internal links resolve")
-    if arguments.published:
-        images = PUBLISHED if arguments.browser_origin else BASE_IMAGES
-    else:
-        images = LOCAL
+    images = PUBLISHED if arguments.published else LOCAL
     if output.exists():
         if not ((output / ".stack").is_file() and (output / ".block").is_file()):
             parser.error(f"{output} already exists and is not a prepared Block Stack")
