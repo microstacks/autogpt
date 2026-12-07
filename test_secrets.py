@@ -97,9 +97,13 @@ class MountedRoutesTest(unittest.TestCase):
         frontend = {item["key"]: item["value"] for item in blocks["/"]["env"]}
         self.assertEqual(frontend["AGPT_SERVER_URL"], "http://127.0.0.1/rest/api")
         self.assertEqual(frontend["AGPT_WS_SERVER_URL"], "ws://127.0.0.1/ws")
-        for path in ("/rest", "/ws"):
+        for path in ("/rest", "/ws", "/rest/copilot", "/rest/executor"):
             backend = {item["key"]: item["value"] for item in blocks[path]["env"]}
-            self.assertEqual(backend["JWT_JWKS_URL"], "http://127.0.0.1/api/auth/jwks")
+            self.assertEqual(backend["JWT_JWKS_URL"], "http://127.0.0.1:3000/api/auth/jwks")
+            auth = blocks[path + "/web"]
+            self.assertEqual(auth["link"], "autogpt/")
+            self.assertEqual(auth["type"], "service")
+            self.assertEqual(auth["labels"]["com.microstacks.block.link.port"], "3000")
 
         gateway = json.loads((REPOSITORY / ".stack").read_text(encoding="utf-8"))
         command = gateway["args"][1]

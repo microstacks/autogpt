@@ -40,18 +40,49 @@ Router: Caddy (one upstream to Microstacks)
 Caddy forwards to one loopback listener. Microstacks routes `/rest/api/*` to
 the REST component after stripping `/rest`, and it forwards `/ws` unchanged
 to the WebSocket component. The frontend owns `/` and its own `/api/*`
-routes. The database, queues, and workers are not exposed by the router.
+routes. Backend auth consumers reach the Web signing-key endpoint over a
+separate TCP dependency at `127.0.0.1:3000`. It does not share the component's
+HTTP listener on port 80. The database, queues, and workers are not exposed by
+the router.
 
 ## Deploy
 
 Use a Linux x86-64 Swarm manager and an Overlay image that supports startup
-secrets. This layout uses ordinary component mounts and does not require a
-special Shell build. Publish the routed frontend image before deploying it
-from GitHub.
+secrets and dedicated TCP links. Publish the routed frontend image before
+deploying it from GitHub.
 
 ```sh
-sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-secrets-preview stack deploy github.com/microstacks/autogpt
+sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt
 ```
+
+On this single-node preview, the Swarm DNS VIP can hide the caller's task IP.
+The router then returns the destination address without the TCP port metadata
+needed to open Web's auth links. Run these commands on the Swarm manager to
+point Web at the router task directly:
+
+```bash
+(
+set -eu
+MAP=autogpt.microstacks.local
+service_at() {
+  docker service ls --filter "label=com.microstacks.vector.map=$MAP" \
+    --filter "label=com.microstacks.block.path=$1" --format '{{.Name}}'
+}
+ROUTER=$(service_at "$MAP")
+WEB=$(service_at /)
+ROUTER_TASK=$(docker ps -q --filter "label=com.docker.swarm.service.name=$ROUTER")
+ROUTER_PID=$(docker inspect -f '{{.State.Pid}}' "$ROUTER_TASK")
+ROUTER_IP=$(sudo nsenter -t "$ROUTER_PID" -n ip -4 -o addr show dev eth0 |
+  awk '{split($4, addr, "/"); print addr[1]; exit}')
+[ -n "$ROUTER_IP" ] || { echo "No IPv4 address on the router task" >&2; exit 1; }
+docker service update --no-resolve-image --detach=false --env-add "DNS=$ROUTER_IP" "$WEB"
+)
+```
+
+This restarts only Web and leaves the volumes intact. Reapply it if Swarm
+replaces the router task and assigns it a new IP. The override changes Web's
+DNS resolver, not the application's dependency addresses. The backend still
+uses `127.0.0.1:3000` for Web auth.
 
 Open [AutoGPT](http://autogpt.microstacks.local/) after the schema service starts.
 Use `stack ps -r autogpt.microstacks.local` to check progress. No model
