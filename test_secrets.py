@@ -6,6 +6,7 @@
 
 """Verify the deployable AutoGPT manifests without starting Docker."""
 
+import argparse
 import base64
 import hashlib
 import json
@@ -18,7 +19,7 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 
-from prepare import REPOSITORY, manifests
+from prepare import PUBLIC_URL, PUBLISHED, REPOSITORY, compose, manifests, public_origin
 
 
 class StartupSecretsTest(unittest.TestCase):
@@ -114,6 +115,55 @@ class MountedRoutesTest(unittest.TestCase):
         public = (REPOSITORY / "prepare.py").read_text(encoding="utf-8")
         self.assertIn("NEXT_PUBLIC_AGPT_SERVER_URL=/rest/api", public)
         self.assertIn("NEXT_PUBLIC_AGPT_WS_SERVER_URL=/ws", public)
+
+
+class PublicOriginTest(unittest.TestCase):
+    def test_provider_urls_share_a_deployment_origin(self):
+        web = json.loads((REPOSITORY / ".block").read_text(encoding="utf-8"))
+        values = {entry["key"]: entry["value"] for entry in web["env"]}
+        template = values[PUBLIC_URL]
+        self.assertEqual(values["BETTER_AUTH_URL"], "${AUTOGPT_PUBLIC_URL}")
+        for label in ("address", "dns", "map"):
+            self.assertIn(f"com.microstacks.vector.{label}", template)
+        self.assertNotIn("autogpt.microstacks.local", template)
+        count = 0
+        for file in manifests(REPOSITORY):
+            block = json.loads(file.read_text(encoding="utf-8"))
+            values = {entry["key"]: entry["value"] for entry in block.get("env", [])}
+            if "FRONTEND_BASE_URL" not in values:
+                continue
+            self.assertEqual(values[PUBLIC_URL], template, block["path"])
+            self.assertEqual(values["FRONTEND_BASE_URL"], "${AUTOGPT_PUBLIC_URL}", block["path"])
+            self.assertEqual(values["PLATFORM_BASE_URL"], "${AUTOGPT_PUBLIC_URL}/rest", block["path"])
+            count += 1
+        self.assertGreater(count, 0)
+
+    def test_explicit_origin_changes_public_urls_without_changing_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "autogpt"
+            origin = public_origin("https://agents.example.com:8443/")
+            compose(root, PUBLISHED, origin)
+            self.assertEqual(origin, "https://agents.example.com:8443")
+            for file in (root / ".block", *manifests(root)):
+                block = json.loads(file.read_text(encoding="utf-8"))
+                env = {entry["key"]: entry["value"] for entry in block.get("env", [])}
+                if "BETTER_AUTH_URL" in env or "FRONTEND_BASE_URL" in env:
+                    self.assertEqual(env[PUBLIC_URL], origin, block["path"])
+            rest = json.loads((root / "rest/.block").read_text(encoding="utf-8"))
+            env = {entry["key"]: entry["value"] for entry in rest["env"]}
+            self.assertEqual(env["JWT_JWKS_URL"], "http://127.0.0.1:3000/api/auth/jwks")
+            self.assertEqual(env["DATABASE_URL"], "secret://127.0.0.1:7373/prisma-url")
+
+    def test_accepts_ip_origins_and_rejects_non_origins(self):
+        for value in ("http://192.0.2.20", "https://[2001:db8::20]:8443"):
+            self.assertEqual(public_origin(value), value)
+        for value in ("example.com", "ftp://example.com", "https://user@example.com",
+                      "https://example.com/path", "https://example.com?x=y",
+                      "https://example.com#test", "https://example.com:bad",
+                      "https://example.com:0", "https://example.com\n",
+                      "https://example.com$HOST"):
+            with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
+                public_origin(value)
 
 
 class BackendStartupTest(unittest.TestCase):

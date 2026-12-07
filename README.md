@@ -55,6 +55,28 @@ deploying it from GitHub.
 sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt
 ```
 
+Open the same IP or domain you chose at deploy time. The stack derives one
+public origin from the deployment's DNS name or explicit IP, so Web auth,
+backend links, and provider callbacks agree. For example, to bind to a
+specific IP, substitute an address assigned to your host:
+
+```sh
+sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt 192.0.2.20
+```
+
+For a public HTTPS domain behind a reverse proxy, or when binding to
+`0.0.0.0`, set the exact origin users will visit. From this checkout:
+
+```sh
+python3 prepare.py --published --output "$HOME/autogpt-config/autogpt" --public-origin https://agents.example.com
+sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy "$HOME/autogpt-config/autogpt" 192.0.2.20
+```
+
+The HTTPS example assumes the proxy and DNS are already configured. OAuth
+providers may require a registered HTTPS redirect URL; setting the public
+origin does not remove that requirement. Use the exact configured origin
+throughout login and onboarding rather than switching between IP and domain.
+
 On this single-node preview, the Swarm DNS VIP can hide the caller's task IP.
 The router then returns the destination address without the TCP port metadata
 needed to open Web's auth links. Run these commands on the Swarm manager to
@@ -63,7 +85,7 @@ point Web at the router task directly:
 ```bash
 (
 set -eu
-MAP=autogpt.microstacks.local
+MAP=autogpt.microstacks.local # Set this to the Vector Map name reported by stack deploy.
 service_at() {
   docker service ls --filter "label=com.microstacks.vector.map=$MAP" \
     --filter "label=com.microstacks.block.path=$1" --format '{{.Name}}'
@@ -84,9 +106,9 @@ replaces the router task and assigns it a new IP. The override changes Web's
 DNS resolver, not the application's dependency addresses. The backend still
 uses `127.0.0.1:3000` for Web auth.
 
-Open [AutoGPT](http://autogpt.microstacks.local/) after the schema service starts.
-Use `stack ps -r autogpt.microstacks.local` to check progress. No model
-credentials are needed to start the UI.
+Open the deployment's public URL after the schema service starts. Use
+`stack ps -r` to check progress. No model credentials are needed to start
+the UI.
 
 The `/secrets` block generates credentials on first startup and keeps them
 in the `autogpt-secrets` volume. Consumers fetch their values over dependency

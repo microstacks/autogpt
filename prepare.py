@@ -11,10 +11,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 import urllib.request
+from urllib.parse import urlsplit, urlunsplit
 
 
 VERSION = "0.12.2"
@@ -27,6 +29,7 @@ OUTPUT = Path.home() / ".local/share/microstacks/examples/autogpt"
 PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}")
 LOCAL = tuple(f"localhost/{image}" for image in PUBLISHED)
 REPOSITORY = Path(__file__).resolve().parent
+PUBLIC_URL = "AUTOGPT_PUBLIC_URL"
 
 
 def manifests(directory):
@@ -36,7 +39,31 @@ def manifests(directory):
             yield from manifests(child)
 
 
-def compose(root, images=LOCAL):
+def public_origin(value):
+    if any(character.isspace() or ord(character) < 32 for character in value) or any(
+        character in value for character in "\\?#"
+    ):
+        raise argparse.ArgumentTypeError("use an HTTP(S) origin without a path, query, or fragment")
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+    if (
+        url.scheme not in ("http", "https")
+        or not url.hostname
+        or url.username is not None
+        or url.password is not None
+        or url.path not in ("", "/")
+        or port == 0
+        or url.netloc.endswith(":")
+        or not re.fullmatch(r"[A-Za-z0-9.:\[\]-]+", url.netloc)
+    ):
+        raise argparse.ArgumentTypeError("use an HTTP(S) origin such as https://agents.example.com")
+    return urlunsplit((url.scheme, url.netloc, "", "", ""))
+
+
+def compose(root, images=LOCAL, origin=None):
     image_names = dict(zip(PUBLISHED, images))
     models = [{"key": key, "value": os.environ[key]} for key in ("OPEN_ROUTER_API_KEY", "OPENAI_API_KEY")
               if os.environ.get(key)]
@@ -49,6 +76,10 @@ def compose(root, images=LOCAL):
             image["name"], image["version"] = image_names[published].rsplit(":", 1)
         if target == root / ".block":
             manifest["hash"] = hashlib.md5(f"/{images[0]}".encode()).hexdigest()
+        if origin:
+            for entry in manifest.get("env", []):
+                if entry["key"] == PUBLIC_URL:
+                    entry["value"] = origin
         if published == PUBLISHED[1] and not manifest.get("link") and models:
             manifest.setdefault("env", []).extend(models)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -146,10 +177,12 @@ def main():
     mode.add_argument("--published", action="store_true", help="prepare manifests from the published images")
     mode.add_argument("--manifests-only", action="store_true", help="render without building images")
     parser.add_argument("--platform", help="required for --publish, e.g. linux/amd64 or linux/amd64,linux/arm64")
+    parser.add_argument("--public-origin", type=public_origin,
+                        help="browser origin for a reverse proxy or custom HTTPS deployment")
     arguments = parser.parse_args()
     if arguments.publish:
-        if not arguments.platform or arguments.output or arguments.source:
-            parser.error("--publish requires --platform and always builds the pinned upstream commit")
+        if not arguments.platform or arguments.output or arguments.source or arguments.public_origin:
+            parser.error("--publish requires --platform and does not accept manifest options")
         with tempfile.TemporaryDirectory(prefix="autogpt-publish-") as work:
             publish(checkout(Path(work)), arguments.platform)
         return
@@ -167,6 +200,11 @@ def main():
         manifest = json.loads((output / ".block").read_text())
         if f"{manifest['image']['name']}:{manifest['image']['version']}" != images[0]:
             parser.error(f"{output} uses a different image; use --output in a new directory")
+        if arguments.public_origin:
+            existing = next((entry["value"] for entry in manifest.get("env", [])
+                             if entry["key"] == PUBLIC_URL), None)
+            if existing != arguments.public_origin:
+                parser.error(f"{output} uses a different origin; use --output in a new directory")
         print(f"Existing Block Stack: {output}")
         return
     os.umask(0o077)
@@ -180,7 +218,7 @@ def main():
             build(source)
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=output.parent) as staging:
         root = Path(staging) / output.name
-        compose(root, images)
+        compose(root, images, arguments.public_origin)
         root.rename(output)
     print(f"Block Stack prepared: {output}")
 

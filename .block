@@ -40,8 +40,12 @@
       "value": "platform"
     },
     {
+      "key": "AUTOGPT_PUBLIC_URL",
+      "value": "{{- $ip := index .Service.Labels \"com.microstacks.vector.address\" -}}{{- $host := or (index .Service.Labels \"com.microstacks.vector.dns\") (and (ne $ip \"0.0.0.0\") $ip) (index .Service.Labels \"com.microstacks.vector.map\") -}}http://{{if eq (urlquery $host) $host}}{{$host}}{{else}}[{{$host}}]{{end}}"
+    },
+    {
       "key": "BETTER_AUTH_URL",
-      "value": "http://autogpt.microstacks.local"
+      "value": "${AUTOGPT_PUBLIC_URL}"
     },
     {
       "key": "BETTER_AUTH_SECRET",

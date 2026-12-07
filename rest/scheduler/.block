@@ -47,12 +47,16 @@
       "value": "secret://127.0.0.1:7373/prisma-url"
     },
     {
+      "key": "AUTOGPT_PUBLIC_URL",
+      "value": "{{- $ip := index .Service.Labels \"com.microstacks.vector.address\" -}}{{- $host := or (index .Service.Labels \"com.microstacks.vector.dns\") (and (ne $ip \"0.0.0.0\") $ip) (index .Service.Labels \"com.microstacks.vector.map\") -}}http://{{if eq (urlquery $host) $host}}{{$host}}{{else}}[{{$host}}]{{end}}"
+    },
+    {
       "key": "FRONTEND_BASE_URL",
-      "value": "http://autogpt.microstacks.local"
+      "value": "${AUTOGPT_PUBLIC_URL}"
     },
     {
       "key": "PLATFORM_BASE_URL",
-      "value": "http://autogpt.microstacks.local/rest"
+      "value": "${AUTOGPT_PUBLIC_URL}/rest"
     },
     {
       "key": "JWT_JWKS_URL",
