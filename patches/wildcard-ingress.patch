@@ -1,0 +1,588 @@
+diff --git a/autogpt_platform/backend/backend/api/features/auth_email/routes.py b/autogpt_platform/backend/backend/api/features/auth_email/routes.py
+index aa89ae8..bf43ff8 100644
+--- a/autogpt_platform/backend/backend/api/features/auth_email/routes.py
++++ b/autogpt_platform/backend/backend/api/features/auth_email/routes.py
+@@ -22,6 +22,11 @@ from autogpt_libs.auth import requires_frontend_service
+ from fastapi import APIRouter, HTTPException, Security, status
+ from pydantic import BaseModel, EmailStr, Field, model_validator
+ 
++from backend.api.features.self_hosted_origin import (
++    read_self_hosted_origin,
++    wildcard_ingress_enabled,
++)
++
+ from backend.data.account_erasure.ban_record import is_banned_address
+ from backend.notifications.auth import AuthLinkEmailType, render_auth_email
+ from backend.notifications.sign_in_email import (
+@@ -114,11 +119,17 @@ class AuthEmailBanRecordResponse(BaseModel):
+     # duplicates it in the generated spec.
+ )
+ async def send_auth_email(request: AuthEmailRequest) -> None:
+-    if request.url is not None and not _url_origin_allowed(request.url):
+-        raise HTTPException(
+-            status_code=status.HTTP_400_BAD_REQUEST,
+-            detail="url must point at a trusted frontend origin.",
+-        )
++    if request.url is not None:
++        if wildcard_ingress_enabled():
++            origin = await read_self_hosted_origin()
++            allowed = origin is not None and _origin_of(request.url) == origin
++        else:
++            allowed = _url_origin_allowed(request.url)
++        if not allowed:
++            raise HTTPException(
++                status_code=status.HTTP_400_BAD_REQUEST,
++                detail="url must point at a trusted frontend origin.",
++            )
+ 
+     email = render_auth_email(
+         request.type,
+@@ -244,9 +255,15 @@ def _origin_of(url: str) -> str | None:
+     explicit one: without this, `https://app.example:443/reset` and
+     `https://app.example` produce different origins and the comparison below
+     fails closed, refusing to send a legitimate auth email."""
+-    parsed = urlparse(url)
+-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
++    try:
++        parsed = urlparse(url)
++        port = parsed.port
++    except ValueError:
++        return None
++    host = parsed.hostname
++    if parsed.scheme not in ("http", "https") or not host:
+         return None
+-    port = parsed.port
++    if ":" in host:
++        host = f"[{host}]"
+     suffix = "" if port is None or port == _DEFAULT_PORTS[parsed.scheme] else f":{port}"
+-    return f"{parsed.scheme}://{parsed.hostname}{suffix}"
++    return f"{parsed.scheme}://{host}{suffix}"
+diff --git a/autogpt_platform/backend/backend/api/features/integrations/browser_origin.py b/autogpt_platform/backend/backend/api/features/integrations/browser_origin.py
+index 4d95569..658dbf6 100644
+--- a/autogpt_platform/backend/backend/api/features/integrations/browser_origin.py
++++ b/autogpt_platform/backend/backend/api/features/integrations/browser_origin.py
+@@ -9,7 +9,7 @@ BROWSER_ORIGIN_HEADER = "X-AutoGPT-Browser-Origin"
+ BROWSER_ORIGIN_STATE = "frontend_origin"
+ 
+ 
+-def _origin(value: str) -> str | None:
++def normalize_origin(value: str) -> str | None:
+     if not re.fullmatch(r"https?://[-a-zA-Z0-9.:\[\]]+/?", value):
+         return None
+     try:
+@@ -31,13 +31,13 @@ def browser_origin(candidate: str | None, canonical: str) -> str | None:
+     """Only return a noncanonical origin that the operator has approved."""
+     if not isinstance(candidate, str):
+         return None
+-    selected = _origin(candidate)
+-    primary = _origin(canonical)
++    selected = normalize_origin(candidate)
++    primary = normalize_origin(canonical)
+     if not selected or not primary or selected == primary:
+         return None
+     if urlsplit(selected).scheme != urlsplit(primary).scheme:
+         return None
+     allowed = os.getenv("AUTOGPT_BROWSER_ORIGINS", "").split(",")
+-    if selected not in {_origin(value.strip()) for value in allowed}:
++    if selected not in {normalize_origin(value.strip()) for value in allowed}:
+         return None
+     return selected
+diff --git a/autogpt_platform/backend/backend/api/features/integrations/router.py b/autogpt_platform/backend/backend/api/features/integrations/router.py
+index 7d0e1bc..7de8fe4 100644
+--- a/autogpt_platform/backend/backend/api/features/integrations/router.py
++++ b/autogpt_platform/backend/backend/api/features/integrations/router.py
+@@ -28,6 +28,10 @@ from backend.api.features.integrations.browser_origin import (
+ )
+ from backend.api.features.library.db import set_preset_webhook, update_preset
+ from backend.api.features.library.model import LibraryAgentPreset, split_trigger_inputs
++from backend.api.features.self_hosted_origin import (
++    read_self_hosted_origin,
++    wildcard_ingress_enabled,
++)
+ from backend.api.middleware.body_limit import MiB, request_body_limit
+ from backend.blocks.mcp.helpers import is_manual_mcp_credential
+ from backend.copilot.rate_limit import enforce_payment_paywall, is_user_paywalled
+@@ -217,11 +221,16 @@ async def login(
+     ] = None,
+     request_origin: Annotated[str | None, Header(alias=BROWSER_ORIGIN_HEADER)] = None,
+ ) -> LoginResponse:
+-    origin = (
+-        browser_origin(request_origin, settings.config.frontend_base_url)
+-        if client != "native"
+-        else None
+-    )
++    if wildcard_ingress_enabled():
++        origin = await read_self_hosted_origin()
++        if not origin:
++            raise HTTPException(409, "Set the public URL in Admin Settings first")
++    else:
++        origin = (
++            browser_origin(request_origin, settings.config.frontend_base_url)
++            if client != "native"
++            else None
++        )
+     origin_options = {"frontend_origin": origin} if origin else {}
+     if provider == ProviderName.CODEX:
+         await enforce_codex_access_http(user_id)
+@@ -486,8 +495,13 @@ async def callback(
+         # Match the authorize request. Do not take a new origin from the
+         # callback or silently exchange the code with a different redirect URI.
+         saved_origin = valid_state.state_metadata.get(BROWSER_ORIGIN_STATE)
+-        origin = browser_origin(saved_origin, settings.config.frontend_base_url)
+-        if saved_origin is not None and not origin:
++        if wildcard_ingress_enabled():
++            origin = await read_self_hosted_origin()
++            valid_origin = bool(origin and origin == saved_origin)
++        else:
++            origin = browser_origin(saved_origin, settings.config.frontend_base_url)
++            valid_origin = saved_origin is None or origin is not None
++        if not valid_origin:
+             raise HTTPException(400, "The sign-in origin is no longer allowed")
+         handler = (
+             _get_provider_oauth_handler(provider, frontend_origin=origin)
+diff --git a/autogpt_platform/backend/backend/api/features/self_hosted_origin.py b/autogpt_platform/backend/backend/api/features/self_hosted_origin.py
+new file mode 100644
+index 0000000..2501986
+--- /dev/null
++++ b/autogpt_platform/backend/backend/api/features/self_hosted_origin.py
+@@ -0,0 +1,17 @@
++import os
++
++from backend.api.features.integrations.browser_origin import normalize_origin
++from backend.data.db import prisma
++
++
++def wildcard_ingress_enabled() -> bool:
++    return os.getenv("AUTOGPT_WILDCARD_INGRESS") == "true"
++
++
++async def read_self_hosted_origin() -> str | None:
++    if not wildcard_ingress_enabled():
++        return None
++    rows = await prisma.query_raw(
++        'SELECT origin FROM "SelfHostedOrigin" WHERE id = 1'
++    )
++    return normalize_origin(rows[0]["origin"]) if rows else None
+diff --git a/autogpt_platform/backend/migrations/20261207000000_self_hosted_origin/migration.sql b/autogpt_platform/backend/migrations/20261207000000_self_hosted_origin/migration.sql
+new file mode 100644
+index 0000000..301ccb2
+--- /dev/null
++++ b/autogpt_platform/backend/migrations/20261207000000_self_hosted_origin/migration.sql
+@@ -0,0 +1,4 @@
++CREATE TABLE "SelfHostedOrigin" (
++    "id" INTEGER PRIMARY KEY CHECK ("id" = 1),
++    "origin" TEXT NOT NULL
++);
+diff --git a/autogpt_platform/backend/schema.prisma b/autogpt_platform/backend/schema.prisma
+index 114d608..1217305 100644
+--- a/autogpt_platform/backend/schema.prisma
++++ b/autogpt_platform/backend/schema.prisma
+@@ -13,6 +13,11 @@ generator client {
+   partial_type_generator = "backend/data/partial_types.py"
+ }
+ 
++model SelfHostedOrigin {
++  id     Int    @id
++  origin String
++}
++
+ // ============ Auth service (Better Auth) tables ============ //
+ // Owned by Prisma migrations, but read/written at runtime by the Better Auth
+ // service embedded in the frontend (via its pg adapter). Table and column
+diff --git a/autogpt_platform/frontend/src/app/(no-navbar)/login/actions.ts b/autogpt_platform/frontend/src/app/(no-navbar)/login/actions.ts
+index 7602ab9..6c2ab35 100644
+--- a/autogpt_platform/frontend/src/app/(no-navbar)/login/actions.ts
++++ b/autogpt_platform/frontend/src/app/(no-navbar)/login/actions.ts
+@@ -2,6 +2,7 @@
+ 
+ import { postV1GetOrCreateUser } from "@/app/api/__generated__/endpoints/auth/auth";
+ import { auth } from "@/lib/auth/auth";
++import { sameOriginPasswordHeaders } from "@/lib/auth/wildcard-ingress";
+ import {
+   ACCOUNT_CLOSED_PATH,
+   isAccountClosedError,
+@@ -47,7 +48,7 @@ export async function login(
+           // Only used for the link Better Auth emails to an unverified user.
+           callbackURL: getEmailVerificationCallbackURL({ next }),
+         },
+-        headers: await headers(),
++        headers: sameOriginPasswordHeaders(await headers()),
+       });
+       userID = signInResult.user.id;
+     } catch (error) {
+diff --git a/autogpt_platform/frontend/src/app/(no-navbar)/signup/actions.ts b/autogpt_platform/frontend/src/app/(no-navbar)/signup/actions.ts
+index bb59980..bf607e0 100644
+--- a/autogpt_platform/frontend/src/app/(no-navbar)/signup/actions.ts
++++ b/autogpt_platform/frontend/src/app/(no-navbar)/signup/actions.ts
+@@ -3,6 +3,7 @@
+ import { postV1GetOrCreateUser } from "@/app/api/__generated__/endpoints/auth/auth";
+ import { getOnboardingStatus } from "@/app/api/helpers";
+ import { auth } from "@/lib/auth/auth";
++import { sameOriginPasswordHeaders } from "@/lib/auth/wildcard-ingress";
+ import { getEmailVerificationCallbackURL } from "@/lib/auth/email-verification";
+ import { recordSignupConsent } from "@/lib/auth/server/recordSignupConsent";
+ import { rollbackSession } from "@/lib/auth/server/rollbackSession";
+@@ -50,7 +51,7 @@ export async function signup(
+             marketingOptOut: parsed.data.marketingOptOut,
+           }),
+         },
+-        headers: await headers(),
++        headers: sameOriginPasswordHeaders(await headers()),
+       });
+     } catch (error) {
+       if (error instanceof APIError) {
+diff --git a/autogpt_platform/frontend/src/app/(platform)/admin/settings/page.tsx b/autogpt_platform/frontend/src/app/(platform)/admin/settings/page.tsx
+index e57ea08..38e238e 100644
+--- a/autogpt_platform/frontend/src/app/(platform)/admin/settings/page.tsx
++++ b/autogpt_platform/frontend/src/app/(platform)/admin/settings/page.tsx
+@@ -1,11 +1,53 @@
++import { auth } from "@/lib/auth/auth";
++import {
++  readSelfHostedOrigin,
++  saveSelfHostedOrigin,
++} from "@/lib/auth/self-hosted-origin";
++import {
++  assertSameOriginAction,
++  wildcardIngressEnabled,
++} from "@/lib/auth/wildcard-ingress";
+ import { withRoleAccess } from "@/lib/withRoleAccess";
++import { headers } from "next/headers";
++import { redirect } from "next/navigation";
+ import React from "react";
+ 
+-function AdminSettings() {
++async function updatePublicOrigin(form: FormData) {
++  "use server";
++  if (!wildcardIngressEnabled()) redirect("/unauthorized");
++  const requestHeaders = await headers();
++  assertSameOriginAction(requestHeaders);
++  const session = await auth.api.getSession({
++    headers: requestHeaders,
++    query: { disableCookieCache: true },
++  });
++  // Authorize the write independently of the page's role check.
++  if (session?.user.role !== "admin") redirect("/unauthorized");
++  const value = form.get("origin");
++  if (typeof value !== "string") throw new Error("Public URL is required");
++  await saveSelfHostedOrigin(value.trim());
++  redirect("/admin/settings");
++}
++
++async function AdminSettings() {
++  const wildcard = wildcardIngressEnabled();
++  const origin = wildcard ? await readSelfHostedOrigin() : null;
+   return (
+     <div>
+       <h1>Admin Settings</h1>
+-      {/* Add your admin-only settings content here */}
++      {wildcard && (
++        <form action={updatePublicOrigin}>
++          <label htmlFor="public-origin">Public URL</label>
++          <input
++            id="public-origin"
++            name="origin"
++            type="url"
++            defaultValue={origin ?? ""}
++            required
++          />
++          <button type="submit">Save</button>
++        </form>
++      )}
+     </div>
+   );
+ }
+diff --git a/autogpt_platform/frontend/src/lib/auth/__tests__/self-hosted-origin.test.ts b/autogpt_platform/frontend/src/lib/auth/__tests__/self-hosted-origin.test.ts
+new file mode 100644
+index 0000000..f83b007
+--- /dev/null
++++ b/autogpt_platform/frontend/src/lib/auth/__tests__/self-hosted-origin.test.ts
+@@ -0,0 +1,63 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++
++vi.mock("server-only", () => ({}));
++const query = vi.hoisted(() => vi.fn());
++vi.mock("../auth-db-pool", () => ({ authDbPool: { query } }));
++
++import { authEmailURL, saveSelfHostedOrigin } from "../self-hosted-origin";
++
++afterEach(() => {
++  vi.unstubAllEnvs();
++  query.mockReset();
++});
++
++describe("self-hosted public origin", () => {
++  it("leaves auth links unchanged when wildcard ingress is off", async () => {
++    vi.stubEnv("AUTOGPT_WILDCARD_INGRESS", "false");
++    const link = "https://known.example.test/reset";
++    expect(await authEmailURL(link)).toBe(link);
++    expect(query).not.toHaveBeenCalled();
++  });
++
++  it("will not generate an auth link before an administrator sets the URL", async () => {
++    vi.stubEnv("AUTOGPT_WILDCARD_INGRESS", "true");
++    query.mockResolvedValue({ rows: [] });
++    await expect(authEmailURL("http://fallback.test/reset")).rejects.toThrow(
++      "Configure the public origin",
++    );
++  });
++
++  it("uses the saved URL and keeps the callback on that origin", async () => {
++    vi.stubEnv("AUTOGPT_WILDCARD_INGRESS", "true");
++    query.mockResolvedValue({
++      rows: [{ origin: "https://agents.example.test" }],
++    });
++    const oldURL = "http://fallback.test/api/auth/reset-password/token";
++    const link = new URL(oldURL);
++    link.searchParams.set("callbackURL", "http://fallback.test/reset-password");
++    const result = new URL(await authEmailURL(link.href));
++    expect(result.origin).toBe("https://agents.example.test");
++    expect(result.pathname).toBe("/api/auth/reset-password/token");
++    expect(result.searchParams.get("callbackURL")).toBe("/reset-password");
++
++    for (const callback of [
++      "https://other.example.test/reset",
++      "http://fallback.test//other.example.test/reset",
++    ]) {
++      link.searchParams.set("callbackURL", callback);
++      await expect(authEmailURL(link.href)).rejects.toThrow("this deployment");
++    }
++  });
++
++  it("only writes an exact origin, without using it as SQL", async () => {
++    await expect(saveSelfHostedOrigin("http://0.0.0.0")).rejects.toThrow(
++      "Expected an HTTP(S) origin",
++    );
++    expect(query).not.toHaveBeenCalled();
++    await saveSelfHostedOrigin("https://agents.example.test:443/");
++    expect(query).toHaveBeenCalledWith(
++      expect.stringContaining("VALUES (1, $1)"),
++      ["https://agents.example.test"],
++    );
++  });
++});
+diff --git a/autogpt_platform/frontend/src/lib/auth/__tests__/wildcard-ingress.test.ts b/autogpt_platform/frontend/src/lib/auth/__tests__/wildcard-ingress.test.ts
+new file mode 100644
+index 0000000..65e9cca
+--- /dev/null
++++ b/autogpt_platform/frontend/src/lib/auth/__tests__/wildcard-ingress.test.ts
+@@ -0,0 +1,71 @@
++import { betterAuth } from "better-auth";
++import { memoryAdapter } from "better-auth/adapters/memory";
++import { describe, expect, it } from "vitest";
++import { sameOriginPasswordHeaders } from "../wildcard-ingress";
++
++const password = "a-long-test-password";
++
++function browserHeaders(origin: string, host: string, site = "same-origin") {
++  return new Headers({
++    origin,
++    host: "127.0.0.1:3000",
++    "x-forwarded-host": host,
++    "x-forwarded-proto": "http",
++    "sec-fetch-site": site,
++  });
++}
++
++describe("wildcard password actions", () => {
++  it.each(["192.0.2.20", "autogpt.example.test"])(
++    "creates and signs in a user through %s without changing the auth base URL",
++    async (host) => {
++      const auth = betterAuth({
++        baseURL: "http://autogpt.microstacks.local",
++        secret: "wildcard-auth-test-secret-at-least-32-characters",
++        database: memoryAdapter({
++          user: [],
++          account: [],
++          session: [],
++          verification: [],
++        }),
++        emailAndPassword: { enabled: true },
++      });
++      const headers = sameOriginPasswordHeaders(
++        browserHeaders(`http://${host}`, host),
++        true,
++      );
++      const email = "test@example.com";
++      const signup = await auth.api.signUpEmail({
++        headers,
++        body: { email, password, name: "Test", callbackURL: "/auth/callback" },
++      });
++      const login = await auth.api.signInEmail({
++        headers,
++        body: { email, password, callbackURL: "/auth/callback" },
++      });
++      expect(login.user.id).toBe(signup.user.id);
++      expect((await auth.$context).baseURL).toBe(
++        "http://autogpt.microstacks.local/api/auth",
++      );
++    },
++  );
++
++  it("rejects foreign origins and cross-site requests", () => {
++    for (const headers of [
++      browserHeaders("http://outside.example.test", "192.0.2.20"),
++      browserHeaders("http://192.0.2.20", "192.0.2.20", "cross-site"),
++      browserHeaders("https://192.0.2.20", "192.0.2.20"),
++      browserHeaders("http://192.0.2.20", "192.0.2.20,outside.example.test"),
++      new Headers(),
++    ]) {
++      expect(() => sameOriginPasswordHeaders(headers, true)).toThrow(
++        "same-origin",
++      );
++    }
++  });
++
++  it("does not change existing explicit-origin deployments", () => {
++    const headers = new Headers();
++    expect(sameOriginPasswordHeaders(headers, false)).toBe(headers);
++  });
++});
+diff --git a/autogpt_platform/frontend/src/lib/auth/auth.ts b/autogpt_platform/frontend/src/lib/auth/auth.ts
+index b3c1ce8..eb7d598 100644
+--- a/autogpt_platform/frontend/src/lib/auth/auth.ts
++++ b/autogpt_platform/frontend/src/lib/auth/auth.ts
+@@ -89,6 +89,7 @@ import {
+ import { assertMicrosoftSignUpAllowed } from "./microsoft-sign-up-policy";
+ import { assertTeamEmailUsesGoogle } from "./team-email-policy";
+ import { sendVerificationLink } from "./verification-link";
++import { readSelfHostedOrigin } from "./self-hosted-origin";
+ 
+ const baseURL = getAuthBaseURL();
+ const browserBaseURL = browserAuthBaseURL(baseURL);
+@@ -163,7 +164,11 @@ function getRequestIP(ctx: HookContext) {
+ export const auth = betterAuth({
+   baseURL: browserBaseURL,
+   secret: authSecret,
+-  trustedOrigins: appleTrustedOrigins,
++  trustedOrigins: async (request) => {
++    const origin = await readSelfHostedOrigin();
++    const apple = appleTrustedOrigins(request);
++    return origin ? [...apple, origin] : apple;
++  },
+   // Without database transactions, as before Better Auth 1.7, which turns
+   // them on for a bare pg Pool. A sign-up would then hold one of the pool's
+   // connections throughout while the session hook (access blocks, IP log)
+diff --git a/autogpt_platform/frontend/src/lib/auth/browser-origin.ts b/autogpt_platform/frontend/src/lib/auth/browser-origin.ts
+index 7e4e863..cd16513 100644
+--- a/autogpt_platform/frontend/src/lib/auth/browser-origin.ts
++++ b/autogpt_platform/frontend/src/lib/auth/browser-origin.ts
+@@ -1,5 +1,5 @@
+ // The request may choose an approved origin, but it must not add one.
+-function parseOrigin(value: string): URL | undefined {
++export function parseOrigin(value: string): URL | undefined {
+   if (!/^https?:\/\/[-a-z0-9.:\[\]]+\/?$/i.test(value) ||
+       /:\/?$/.test(value)) return undefined;
+   try {
+diff --git a/autogpt_platform/frontend/src/lib/auth/email.ts b/autogpt_platform/frontend/src/lib/auth/email.ts
+index 2250d55..6feed9a 100644
+--- a/autogpt_platform/frontend/src/lib/auth/email.ts
++++ b/autogpt_platform/frontend/src/lib/auth/email.ts
+@@ -7,6 +7,7 @@ import {
+   undeliverableEmailError,
+ } from "./email-deliverability";
+ import { mintServiceToken } from "./service-token";
++import { authEmailURL } from "./self-hosted-origin";
+ import type { SignInProvider } from "./sign-in-code";
+ 
+ export type AuthLinkEmailType =
+@@ -55,6 +56,7 @@ export async function sendAuthEmail(
+   // Cancels the request to the backend, e.g. when a caller stops waiting.
+   { signal }: { signal?: AbortSignal } = {},
+ ) {
++  if ("url" in args) args = { ...args, url: await authEmailURL(args.url) };
+   const { to, type } = args;
+   // DNS errors still send.
+   await assertEmailHasMailServer(to);
+diff --git a/autogpt_platform/frontend/src/lib/auth/self-hosted-origin.ts b/autogpt_platform/frontend/src/lib/auth/self-hosted-origin.ts
+new file mode 100644
+index 0000000..13ef0be
+--- /dev/null
++++ b/autogpt_platform/frontend/src/lib/auth/self-hosted-origin.ts
+@@ -0,0 +1,50 @@
++import "server-only";
++import { authDbPool } from "./auth-db-pool";
++import { parseOrigin } from "./browser-origin";
++import { wildcardIngressEnabled } from "./wildcard-ingress";
++
++export async function readSelfHostedOrigin(): Promise<string | null> {
++  if (!wildcardIngressEnabled()) return null;
++  const { rows } = await authDbPool.query<{ origin: string }>(
++    'SELECT origin FROM platform."SelfHostedOrigin" WHERE id = 1',
++  );
++  return parseOrigin(rows[0]?.origin ?? "")?.origin ?? null;
++}
++
++export async function saveSelfHostedOrigin(value: string): Promise<void> {
++  const origin = parseOrigin(value)?.origin;
++  if (!origin) throw new Error("Expected an HTTP(S) origin without a path");
++  await authDbPool.query(
++    'INSERT INTO platform."SelfHostedOrigin" (id, origin) VALUES (1, $1) ' +
++      "ON CONFLICT (id) DO UPDATE SET origin = EXCLUDED.origin",
++    [origin],
++  );
++}
++
++export async function authEmailURL(value: string): Promise<string> {
++  if (!wildcardIngressEnabled()) return value;
++  const origin = await readSelfHostedOrigin();
++  if (!origin)
++    throw new Error("Configure the public origin before sending auth links");
++
++  const source = new URL(value);
++  const destination = new URL(origin);
++  destination.pathname = source.pathname;
++  destination.search = source.search;
++  destination.hash = source.hash;
++  const callback = destination.searchParams.get("callbackURL");
++  if (callback) {
++    const url = new URL(callback, source.origin);
++    if (
++      url.pathname.startsWith("//") ||
++      (url.origin !== source.origin && url.origin !== destination.origin)
++    ) {
++      throw new Error("Auth email callback does not point to this deployment");
++    }
++    destination.searchParams.set(
++      "callbackURL",
++      `${url.pathname}${url.search}${url.hash}`,
++    );
++  }
++  return destination.href;
++}
+diff --git a/autogpt_platform/frontend/src/lib/auth/wildcard-ingress.ts b/autogpt_platform/frontend/src/lib/auth/wildcard-ingress.ts
+new file mode 100644
+index 0000000..8449711
+--- /dev/null
++++ b/autogpt_platform/frontend/src/lib/auth/wildcard-ingress.ts
+@@ -0,0 +1,31 @@
++import { parseOrigin } from "./browser-origin";
++
++export function wildcardIngressEnabled(): boolean {
++  return process.env.AUTOGPT_WILDCARD_INGRESS === "true";
++}
++
++export function sameOriginPasswordHeaders(
++  headers: Headers,
++  wildcard = wildcardIngressEnabled(),
++): Headers {
++  // Better Auth's direct server API does not run browser origin middleware.
++  // Check these actions without turning the current host into a trusted URL.
++  if (wildcard) assertSameOriginAction(headers);
++  return headers;
++}
++
++export function assertSameOriginAction(headers: Headers): void {
++  const origin = parseOrigin(headers.get("origin") ?? "");
++  const host = headers.get("x-forwarded-host") ?? headers.get("host");
++  const proto = headers.get("x-forwarded-proto") ?? "http";
++  const destination = host && parseOrigin(`${proto}://${host}`);
++  const fetchSite = headers.get("sec-fetch-site");
++  if (
++    !origin ||
++    !destination ||
++    origin.origin !== destination.origin ||
++    (fetchSite !== null && fetchSite !== "same-origin")
++  ) {
++    throw new Error("Authentication requires a same-origin request");
++  }
++}

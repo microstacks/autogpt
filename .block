@@ -3,7 +3,7 @@
   "type": "component",
   "image": {
     "name": "microstacks/autogpt-web",
-    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-routes-v1-origins-v1"
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-routes-v1-origins-v1-wildcard-v1"
   },
   "mode": "relative",
   "health": {
@@ -12,7 +12,7 @@
   "name": "/",
   "path": "/",
   "rank": 1,
-  "hash": "ba6188797474229ee1b98bf95c868e02",
+  "hash": "bbe1ed22749deec1599143c912413c25",
   "command": [
     "/bin/sh"
   ],
@@ -38,6 +38,10 @@
     {
       "key": "AUTH_DB_SCHEMA",
       "value": "platform"
+    },
+    {
+      "key": "AUTOGPT_WILDCARD_INGRESS",
+      "value": "{{- if eq (index .Service.Labels \"com.microstacks.vector.address\") \"0.0.0.0\" -}}true{{- else -}}false{{- end -}}"
     },
     {
       "key": "AUTOGPT_PUBLIC_URL",

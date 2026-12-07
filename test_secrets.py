@@ -19,7 +19,16 @@ import tempfile
 import unittest
 from urllib.parse import urlsplit
 
-from prepare import BROWSER_ORIGINS, PUBLIC_URL, PUBLISHED, REPOSITORY, compose, manifests, public_origin
+from prepare import (
+    BROWSER_ORIGINS,
+    PUBLIC_URL,
+    PUBLISHED,
+    REPOSITORY,
+    WILDCARD_INGRESS,
+    compose,
+    manifests,
+    public_origin,
+)
 
 
 class StartupSecretsTest(unittest.TestCase):
@@ -118,6 +127,17 @@ class MountedRoutesTest(unittest.TestCase):
 
 
 class PublicOriginTest(unittest.TestCase):
+    def test_wildcard_mode_is_scoped_to_auth_and_integration_blocks(self):
+        flagged = {}
+        for file in (REPOSITORY / ".block", *manifests(REPOSITORY)):
+            block = json.loads(file.read_text(encoding="utf-8"))
+            for env in block.get("env", []):
+                if env["key"] == WILDCARD_INGRESS:
+                    flagged[block["path"]] = env["value"]
+        self.assertEqual(set(flagged), {"/", "/rest"})
+        self.assertEqual(flagged["/"], flagged["/rest"])
+        self.assertIn('"com.microstacks.vector.address") "0.0.0.0"', flagged["/"])
+
     def test_github_manifests_use_the_published_images(self):
         expected = dict(image.rsplit(":", 1) for image in PUBLISHED)
         seen = set()
@@ -159,6 +179,8 @@ class PublicOriginTest(unittest.TestCase):
                 env = {entry["key"]: entry["value"] for entry in block.get("env", [])}
                 if "BETTER_AUTH_URL" in env or "FRONTEND_BASE_URL" in env:
                     self.assertEqual(env[PUBLIC_URL], origin, block["path"])
+                if WILDCARD_INGRESS in env:
+                    self.assertEqual(env[WILDCARD_INGRESS], "false", block["path"])
             rest = json.loads((root / "rest/.block").read_text(encoding="utf-8"))
             env = {entry["key"]: entry["value"] for entry in rest["env"]}
             self.assertEqual(env["JWT_JWKS_URL"], "http://127.0.0.1:3000/api/auth/jwks")

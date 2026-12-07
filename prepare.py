@@ -23,15 +23,16 @@ from urllib.parse import urlsplit, urlunsplit
 VERSION = "0.12.2"
 REVISION = "835eab3dfedacd392c73bd48cbdee6ef4187d926"
 TAG = f"sha-{REVISION}"
-WEB_TAG = f"{TAG}-routes-v1-origins-v1"
+WEB_TAG = f"{TAG}-routes-v1-origins-v1-wildcard-v1"
 ORIGIN = "https://github.com/Significant-Gravitas/AutoGPT"
 ARCHIVE = f"https://codeload.github.com/Significant-Gravitas/AutoGPT/tar.gz/{REVISION}"
 OUTPUT = Path.home() / ".local/share/microstacks/examples/autogpt"
-PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}-origins-v1")
+PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}-origins-v1-wildcard-v1")
 LOCAL = tuple(f"localhost/{image}" for image in PUBLISHED)
 REPOSITORY = Path(__file__).resolve().parent
 PUBLIC_URL = "AUTOGPT_PUBLIC_URL"
 BROWSER_ORIGINS = "AUTOGPT_BROWSER_ORIGINS"
+WILDCARD_INGRESS = "AUTOGPT_WILDCARD_INGRESS"
 
 
 def manifests(directory):
@@ -89,6 +90,8 @@ def compose(root, images=LOCAL, origin=None, browser_origins=()):
             for entry in manifest.get("env", []):
                 if entry["key"] == PUBLIC_URL:
                     entry["value"] = origin
+                elif entry["key"] == WILDCARD_INGRESS:
+                    entry["value"] = "false"
         if browser_origins and manifest.get("path") in ("/", "/rest") and not manifest.get("link"):
             manifest.setdefault("env", []).append(
                 {"key": BROWSER_ORIGINS, "value": ",".join(browser_origins)}
@@ -101,6 +104,8 @@ def compose(root, images=LOCAL, origin=None, browser_origins=()):
 
 def dockerfiles(source):
     subprocess.run(["git", "apply", str(REPOSITORY / "patches/request-origin.patch")],
+                   cwd=source, check=True)
+    subprocess.run(["git", "apply", str(REPOSITORY / "patches/wildcard-ingress.patch")],
                    cwd=source, check=True)
     backend = source / "autogpt_platform/backend/Dockerfile"
     frontend = source / "autogpt_platform/frontend/Dockerfile"

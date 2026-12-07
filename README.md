@@ -77,6 +77,23 @@ providers may require a registered HTTPS redirect URL; setting the public
 origin does not remove that requirement. Use the exact configured origin
 throughout login and onboarding rather than switching between IP and domain.
 
+### Wildcard ingress
+
+```sh
+sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt 0.0.0.0
+```
+
+Open the host's IP or domain. Local password signup and login stay on that
+origin; the app does not register it from the request. A site administrator
+can set the public URL in **Admin Settings** for integration OAuth and auth
+email links. The URL is stored in the app's Postgres database. A normal signup
+does not create a site administrator.
+
+Use the default HTTP mode only for testing on a trusted network. For
+production HTTPS, configure the public origin and TLS explicitly as described
+above so the auth cookies are secure from the start. OAuth providers still
+require a registered callback URL.
+
 ### Multiple browser origins
 
 The request-origin image variant lets AutoGPT use the browser's approved
@@ -150,7 +167,7 @@ docker login
 python3 prepare.py --publish --platform linux/amd64
 ```
 
-The publisher uses `-origins-v1` commit-based tags for the frontend and backend.
+The publisher uses `-wildcard-v1` commit-based tags for the frontend and backend.
 Direct GitHub deployment and `prepare.py --published` use those same tags.
 
 The publisher uses the exact AutoGPT commit, preserves the upstream license

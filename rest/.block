@@ -3,7 +3,7 @@
   "type": "component",
   "image": {
     "name": "microstacks/autogpt-backend",
-    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-origins-v1"
+    "version": "sha-835eab3dfedacd392c73bd48cbdee6ef4187d926-origins-v1-wildcard-v1"
   },
   "mode": "relative",
   "health": {
@@ -45,6 +45,10 @@
     {
       "key": "DIRECT_URL",
       "value": "secret://127.0.0.1:7373/prisma-url"
+    },
+    {
+      "key": "AUTOGPT_WILDCARD_INGRESS",
+      "value": "{{- if eq (index .Service.Labels \"com.microstacks.vector.address\") \"0.0.0.0\" -}}true{{- else -}}false{{- end -}}"
     },
     {
       "key": "AUTOGPT_PUBLIC_URL",
