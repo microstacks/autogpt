@@ -29,6 +29,7 @@ ARCHIVE = f"https://codeload.github.com/Significant-Gravitas/AutoGPT/tar.gz/{REV
 OUTPUT = Path.home() / ".local/share/microstacks/examples/autogpt"
 PUBLISHED = (f"microstacks/autogpt-web:{WEB_TAG}", f"microstacks/autogpt-backend:{TAG}-origins-v1-wildcard-v1")
 LOCAL = tuple(f"localhost/{image}" for image in PUBLISHED)
+PLATFORMS = ("linux/amd64", "linux/arm64")
 REPOSITORY = Path(__file__).resolve().parent
 PUBLIC_URL = "AUTOGPT_PUBLIC_URL"
 BROWSER_ORIGINS = "AUTOGPT_BROWSER_ORIGINS"
@@ -141,22 +142,81 @@ def registry(image):
     return ["docker", "buildx", "imagetools", "inspect", image]
 
 
-def publish(source, platform):
+def publish_platforms(value):
+    requested = tuple(value.split(","))
+    if len(set(requested)) != len(requested) or not set(requested).issubset(PLATFORMS):
+        raise argparse.ArgumentTypeError(f"use one or both of {', '.join(PLATFORMS)}")
+    return requested
+
+
+def image_platforms(image, *, allow_missing=False):
+    command = registry(image)
+    result = subprocess.run([*command, "--format", "{{json .Manifest}}"],
+                            capture_output=True, text=True)
+    if result.returncode:
+        error = result.stderr.strip()
+        if allow_missing and error.endswith(f"{image}: not found"):
+            return None, {}
+        raise RuntimeError(f"Could not inspect {image}: {error}")
+    manifest = json.loads(result.stdout)
+    digest = manifest["digest"]
+    entries = manifest.get("manifests")
+    if entries is None:
+        config = json.loads(subprocess.check_output(
+            [*command, "--format", "{{json .Image}}"], text=True
+        ))
+        entries = [{"platform": config, "digest": digest}]
+    platforms = {}
+    for entry in entries:
+        platform = entry.get("platform", {})
+        name = f"{platform.get('os')}/{platform.get('architecture')}"
+        variant = platform.get("variant")
+        if variant and not (name == "linux/arm64" and variant == "v8"):
+            name = f"{name}/{variant}"
+        if name in PLATFORMS:
+            platforms[name] = entry["digest"]
+    return digest, platforms
+
+
+def publish_image(source, image, dockerfile, target, platforms):
+    original, existing = image_platforms(image, allow_missing=True)
+    missing = [platform for platform in platforms if platform not in existing]
+    if not missing:
+        print(f"Already published for {', '.join(platforms)}: {image}", flush=True)
+        return
+
+    metadata = source.parent / "build-metadata.json"
+    repository = image.rsplit(":", 1)[0]
+    exporter = f"type=image,name={repository},push=true,push-by-digest=true"
+    subprocess.run(["docker", "buildx", "build", "--platform", ",".join(missing),
+                    "--output", exporter, "--metadata-file", str(metadata),
+                    *options(target, dockerfile), str(source)], check=True)
+    digest = json.loads(metadata.read_text())["containerimage.digest"]
+    incoming = f"{repository}@{digest}"
+    _, built = image_platforms(incoming)
+    if not set(missing).issubset(built):
+        raise RuntimeError(f"Build did not publish all requested platforms: {incoming}")
+
+    latest, _ = image_platforms(image, allow_missing=True)
+    if latest != original:
+        raise RuntimeError(f"{image} changed during the build; rerun publishing")
+    sources = [f"{repository}@{original}"] if original else []
+    subprocess.run(["docker", "buildx", "imagetools", "create", "--tag", image,
+                    *sources, incoming], check=True)
+    final, published = image_platforms(image)
+    expected = {**built, **existing}
+    if any(published.get(platform) != sha for platform, sha in expected.items()):
+        raise RuntimeError(f"Published index did not preserve all platforms: {image}")
+    print(f"Published {image} ({final}): {', '.join(sorted(published))}", flush=True)
+
+
+def publish(source, platforms):
     for image, (dockerfile, target) in zip(PUBLISHED, dockerfiles(source)):
-        if subprocess.run(registry(image), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-            print(f"Already published; leaving unchanged: {image}", flush=True)
-            continue
-        metadata = source.parent / "build-metadata.json"
-        subprocess.run(["docker", "buildx", "build", "--platform", platform, "--push",
-                        "--metadata-file", str(metadata), *options(image, target, dockerfile), str(source)],
-                       check=True)
-        digest = json.loads(metadata.read_text())["containerimage.digest"]
-        subprocess.run(registry(f"{image.split(':', 1)[0]}@{digest}"), check=True)
-        print(f"Published {image} ({digest})", flush=True)
+        publish_image(source, image, dockerfile, target, platforms)
 
 
-def options(image, target, dockerfile):
-    return ["--target", target, "--tag", image, "--file", str(dockerfile),
+def options(target, dockerfile):
+    return ["--target", target, "--file", str(dockerfile),
             "--label", f"org.opencontainers.image.revision={REVISION}",
             "--label", f"org.opencontainers.image.source={ORIGIN}",
             "--label", f"org.opencontainers.image.version={VERSION}",
@@ -171,7 +231,7 @@ def build(source):
     for image, (dockerfile, target) in zip(LOCAL, dockerfiles(source)):
         if subprocess.run([*docker, "image", "inspect", image], stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL).returncode:
-            subprocess.run([*docker, "build", *options(image, target, dockerfile), str(source)], check=True)
+            subprocess.run([*docker, "build", "--tag", image, *options(target, dockerfile), str(source)], check=True)
 
 
 def checkout(work, local=None):
@@ -196,18 +256,19 @@ def main():
     mode.add_argument("--publish", action="store_true", help="build and push both commit-tagged images")
     mode.add_argument("--published", action="store_true", help="prepare manifests from the published images")
     mode.add_argument("--manifests-only", action="store_true", help="render without building images")
-    parser.add_argument("--platform", help="required for --publish, e.g. linux/amd64 or linux/amd64,linux/arm64")
+    parser.add_argument("--platform", type=publish_platforms,
+                        help="limit --publish to one or both supported platforms (default: linux/amd64,linux/arm64)")
     parser.add_argument("--public-origin", type=public_origin,
                         help="browser origin for a reverse proxy or custom HTTPS deployment")
     parser.add_argument("--browser-origin", action="append", type=public_origin, default=[],
                         help="additional trusted browser origin; can be repeated")
     arguments = parser.parse_args()
     if arguments.publish:
-        if (not arguments.platform or arguments.output or arguments.source
+        if (arguments.output or arguments.source
                 or arguments.public_origin or arguments.browser_origin):
-            parser.error("--publish requires --platform and does not accept manifest options")
+            parser.error("--publish does not accept manifest options")
         with tempfile.TemporaryDirectory(prefix="autogpt-publish-") as work:
-            publish(checkout(Path(work)), arguments.platform)
+            publish(checkout(Path(work)), arguments.platform or PLATFORMS)
         return
     if arguments.platform or (arguments.published and arguments.source):
         parser.error("--platform is for --publish; --source is for local preparation")

@@ -47,9 +47,9 @@ the router.
 
 ## Deploy
 
-Use a Linux x86-64 Swarm manager and an Overlay image that supports startup
-secrets and dedicated TCP links. Deploying from GitHub pulls the published
-frontend and backend images.
+Use Docker Swarm on x86-64 or ARM64 Linux, or in Microstacks Sandbox on
+Apple Silicon macOS. Use an Overlay image that supports startup secrets and
+dedicated TCP links. Docker selects the matching Linux image automatically.
 
 ```sh
 sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt
@@ -157,22 +157,25 @@ replace credentials for an existing installation.
 
 ## Publish Images
 
-Run from this checkout on a Linux Buildx host with more than 8 GiB
-available to Docker and with push access to the `microstacks` namespace.
-Choose the target architecture before publishing; use a builder with both
-platforms for a multi-platform release.
+Run from this checkout on a Buildx host with more than 8 GiB available to
+Docker and push access to the `microstacks` namespace. The build defaults to
+`linux/amd64` and `linux/arm64`. Use a builder that supports both platforms.
 
 ```sh
 docker login
-python3 prepare.py --publish --platform linux/amd64
+docker buildx create --name autogpt-images --driver docker-container --bootstrap
+BUILDX_BUILDER=autogpt-images python3 prepare.py --publish
 ```
 
 The publisher uses `-wildcard-v1` commit-based tags for the frontend and backend.
 Direct GitHub deployment and `prepare.py --published` use those same tags.
 
 The publisher uses the exact AutoGPT commit, preserves the upstream license
-files, records the commit in OCI metadata, and reports the verified registry
-digests. It leaves tags that already exist unchanged.
+files, records the commit in OCI metadata, and verifies both registry indexes.
+To avoid slow emulation, publish sequentially from native builders: add
+`--platform linux/amd64` on x86-64 and `--platform linux/arm64` on ARM64.
+The next run adds missing architectures without rebuilding or replacing the
+existing ones. Reuse the builder on subsequent runs.
 
 To prepare a local copy for customization using the published images:
 
