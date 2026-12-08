@@ -49,56 +49,33 @@ the router.
 
 ## Deploy
 
-Use Docker Swarm on x86-64 or ARM64 Linux, or in Microstacks Sandbox on
-Apple Silicon macOS. Use an Overlay image that supports startup secrets and
-dedicated TCP links. Docker selects the matching Linux image automatically.
+Use [Microstacks 0.2.0-alpha](https://github.com/microstacks/shell/releases/tag/v0.2.0-alpha)
+on an x86-64 Linux Docker Swarm manager. The published AutoGPT images are
+available for Linux AMD64.
 
 ```sh
-sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt
+stack deploy github.com/microstacks/autogpt 0.0.0.0
+stack ps -r autogpt.microstacks.local
 ```
 
-Open the same IP or domain you chose at deploy time. The stack derives one
-public origin from the deployment's DNS name or explicit IP, so Web auth,
-backend links, and provider callbacks agree. For example, to bind to a
-specific IP, substitute an address assigned to your host:
-
-```sh
-sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt 192.0.2.20
-```
-
-For a public HTTPS domain behind a reverse proxy, or when binding to
-`0.0.0.0`, set the exact origin users will visit. From this checkout:
-
-```sh
-python3 prepare.py --published --output "$HOME/autogpt-config/autogpt" --public-origin https://agents.example.com
-sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy "$HOME/autogpt-config/autogpt" 192.0.2.20
-```
-
-The HTTPS example assumes the proxy and DNS are already configured. OAuth
-providers may require a registered HTTPS redirect URL; setting the public
-origin does not remove that requirement. Use the exact configured origin
-throughout login and onboarding rather than switching between IP and domain.
-
-### Wildcard ingress
-
-```sh
-sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy github.com/microstacks/autogpt 0.0.0.0
-```
-
-Open the host's IP or domain. Local password signup and login stay on that
-origin; the app does not register it from the request. A regular user can
-select **Connect ChatGPT** and complete device verification without an admin
-account or a saved Public URL. After connecting, select ChatGPT in a new
-conversation and send a test message.
+Open the host's IP or domain once startup is complete. Local password signup
+and login stay on that origin. A regular user can select **Connect ChatGPT**
+and complete device verification without an admin account or a saved Public
+URL. After connecting, select ChatGPT in a new conversation and send a test
+message.
 
 A site administrator can set **Public URL** in **Admin Settings** for
 providers that require a browser redirect and for auth email links. The app
 stores that URL in Postgres. A normal signup does not create an administrator.
 
+To use the default `autogpt.microstacks.local` address, omit the target. To
+bind to one interface, replace `0.0.0.0` with an IP assigned to the host. Open
+the same address throughout signup and login.
+
 Use the default HTTP mode only for testing on a trusted network. For
-production HTTPS, configure the public origin and TLS explicitly as described
-above so the auth cookies are secure from the start. OAuth providers still
-require a registered callback URL.
+production HTTPS, configure the public origin and TLS explicitly so the auth
+cookies are secure from the start. OAuth providers may require a registered
+callback URL.
 
 ### Multiple browser origins
 
@@ -112,7 +89,7 @@ For multiple origins, declare them when preparing a local copy of the manifests:
 
 ```sh
 python3 prepare.py --published --output "$HOME/autogpt-config/autogpt" --public-origin https://agents.example.com --browser-origin https://agents-alt.example.com
-sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-auth-port-preview stack deploy "$HOME/autogpt-config/autogpt" 0.0.0.0
+stack deploy "$HOME/autogpt-config/autogpt" 0.0.0.0
 ```
 
 Repeat `--browser-origin` to allow additional IP or domain origins. The
@@ -121,39 +98,6 @@ client-supplied forwarding headers unchanged. Register each callback URL
 with the OAuth provider. Binding to `0.0.0.0` doesn't authorize arbitrary
 hosts. For a single public IP, the direct GitHub deployment above does not
 require preparing manifests.
-
-On this single-node preview, the Swarm DNS VIP can hide the caller's task IP.
-The router then returns the destination address without the TCP port metadata
-needed to open Web's auth links. Run these commands on the Swarm manager to
-point Web at the router task directly:
-
-```bash
-(
-set -eu
-MAP=autogpt.microstacks.local # Set this to the Vector Map name reported by stack deploy.
-service_at() {
-  docker service ls --filter "label=com.microstacks.vector.map=$MAP" \
-    --filter "label=com.microstacks.block.path=$1" --format '{{.Name}}'
-}
-ROUTER=$(service_at "$MAP")
-WEB=$(service_at /)
-ROUTER_TASK=$(docker ps -q --filter "label=com.docker.swarm.service.name=$ROUTER")
-ROUTER_PID=$(docker inspect -f '{{.State.Pid}}' "$ROUTER_TASK")
-ROUTER_IP=$(sudo nsenter -t "$ROUTER_PID" -n ip -4 -o addr show dev eth0 |
-  awk '{split($4, addr, "/"); print addr[1]; exit}')
-[ -n "$ROUTER_IP" ] || { echo "No IPv4 address on the router task" >&2; exit 1; }
-docker service update --no-resolve-image --detach=false --env-add "DNS=$ROUTER_IP" "$WEB"
-)
-```
-
-This restarts only Web and leaves the volumes intact. Reapply it if Swarm
-replaces the router task and assigns it a new IP. The override changes Web's
-DNS resolver, not the application's dependency addresses. The backend still
-uses `127.0.0.1:3000` for Web auth.
-
-Open the deployment's public URL after the schema service starts. Use
-`stack ps -r` to check progress. No model credentials are needed to start
-the UI.
 
 The `/secrets` block generates credentials on first startup and keeps them
 in the `autogpt-secrets` volume. Consumers fetch their values over dependency
@@ -188,7 +132,7 @@ To prepare a local copy for customization using the published images:
 
 ```sh
 python3 prepare.py --published
-sudo env MICROSTACKS_OVERLAY_IMAGE=microstacks/overlay:autogpt-secrets-preview stack deploy "$HOME/.local/share/microstacks/examples/autogpt"
+stack deploy "$HOME/.local/share/microstacks/examples/autogpt"
 ```
 
 Set `OPEN_ROUTER_API_KEY` or `OPENAI_API_KEY` before preparing a local copy
