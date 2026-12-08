@@ -18,7 +18,7 @@ Router: Caddy (one upstream to Microstacks)
 /                         Next.js and Better Auth
 |-- secrets               Generates and retains startup secrets
 |-- postgres              -> /rest/postgres
-|-- schema                -> /rest/schema (startup readiness)
+|-- rest-api              -> /rest (private Web-to-REST dependency)
 |-- rest                  REST API
 |   |-- postgres          PostgreSQL with pgvector
 |   |-- redis             One Redis Cluster shard for a local trial
@@ -40,7 +40,9 @@ Router: Caddy (one upstream to Microstacks)
 Caddy forwards to one loopback listener. Microstacks routes `/rest/api/*` to
 the REST component after stripping `/rest`, and it forwards `/ws` unchanged
 to the WebSocket component. The frontend owns `/` and its own `/api/*`
-routes. Backend auth consumers reach the Web signing-key endpoint over a
+routes. Next.js uses the private REST dependency at `127.0.0.1:8006` and
+waits for REST and its database to be ready before serving signup. Backend
+auth consumers reach the Web signing-key endpoint over a
 separate TCP dependency at `127.0.0.1:3000`. It does not share the component's
 HTTP listener on port 80. The database, queues, and workers are not exposed by
 the router.

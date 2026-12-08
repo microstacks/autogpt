@@ -9,13 +9,16 @@
 import argparse
 import base64
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import unittest
 from urllib.parse import urlsplit
 
@@ -105,8 +108,13 @@ class MountedRoutesTest(unittest.TestCase):
         self.assertNotIn("/events", blocks)
 
         frontend = {item["key"]: item["value"] for item in blocks["/"]["env"]}
-        self.assertEqual(frontend["AGPT_SERVER_URL"], "http://127.0.0.1/rest/api")
+        self.assertEqual(frontend["AGPT_SERVER_URL"], "http://127.0.0.1:8006/api")
         self.assertEqual(frontend["AGPT_WS_SERVER_URL"], "ws://127.0.0.1/ws")
+        rest_link = blocks["/rest-api"]
+        self.assertEqual(rest_link["type"], "service")
+        self.assertEqual(rest_link["link"], "autogpt/rest")
+        self.assertEqual(rest_link["endpoints"], blocks["/rest"]["endpoints"])
+        self.assertNotIn("/schema", blocks)
         for path in ("/rest", "/ws", "/rest/copilot", "/rest/executor"):
             backend = {item["key"]: item["value"] for item in blocks[path]["env"]}
             self.assertEqual(backend["JWT_JWKS_URL"], "http://127.0.0.1:3000/api/auth/jwks")
@@ -124,6 +132,50 @@ class MountedRoutesTest(unittest.TestCase):
         public = (REPOSITORY / "prepare.py").read_text(encoding="utf-8")
         self.assertIn("NEXT_PUBLIC_AGPT_SERVER_URL=/rest/api", public)
         self.assertIn("NEXT_PUBLIC_AGPT_WS_SERVER_URL=/ws", public)
+
+
+class WebStartupTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for the Web startup command")
+    def test_web_starts_only_after_rest_readiness(self):
+        replies = [
+            (404, b"<html>Not Found</html>"),
+            (503, b'{"status":"unhealthy"}'),
+            (200, b"<html>Not REST</html>"),
+            (200, b'{"status":"healthy"}'),
+        ]
+        requested = []
+
+        class Readiness(BaseHTTPRequestHandler):
+            def do_GET(self):
+                requested.append(self.path)
+                status, body = replies.pop(0) if replies else (500, b"")
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        web = json.loads((REPOSITORY / ".block").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as tmp, HTTPServer(("127.0.0.1", 0), Readiness) as server:
+            su_exec = Path(tmp) / "su-exec"
+            su_exec.write_text('#!/bin/sh\nprintf "Web started: %s\\n" "$*"\n', encoding="utf-8")
+            su_exec.chmod(0o755)
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            try:
+                result = subprocess.run(
+                    web["command"] + web["args"],
+                    env=dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}",
+                             AGPT_SERVER_URL=f"http://127.0.0.1:{server.server_port}/api"),
+                    check=True, capture_output=True, text=True, timeout=25,
+                )
+            finally:
+                server.shutdown()
+                thread.join()
+
+        self.assertEqual(requested, ["/health/ready"] * 4)
+        self.assertIn("Web started: nextjs:nodejs node server.js", result.stdout)
 
 
 class PublicOriginTest(unittest.TestCase):

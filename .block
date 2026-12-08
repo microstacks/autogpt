@@ -18,7 +18,7 @@
   ],
   "args": [
     "-ec",
-    "until node -e 'fetch(\"http://127.0.0.1:18765/\", {signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))' 2>/dev/null; do sleep 2; done; export BETTER_AUTH_INTERNAL_URL=\"http://${BIND_ADDRESS:-127.0.0.1}:3000\"; exec su-exec nextjs:nodejs node server.js"
+    "echo 'Waiting for the AutoGPT REST API'; until node -e 'fetch(new URL(\"/health/ready\", process.env.AGPT_SERVER_URL), {redirect:\"error\", signal:AbortSignal.timeout(5000)}).then(async r => { if (r.status !== 200 || (await r.json()).status !== \"healthy\") process.exit(1); }).catch(() => process.exit(1))'; do sleep 2; done; echo 'AutoGPT REST API is ready'; export BETTER_AUTH_INTERNAL_URL=\"http://${BIND_ADDRESS:-127.0.0.1}:3000\"; exec su-exec nextjs:nodejs node server.js"
   ],
   "endpoints": [
     {
@@ -57,7 +57,7 @@
     },
     {
       "key": "AGPT_SERVER_URL",
-      "value": "http://127.0.0.1/rest/api"
+      "value": "http://127.0.0.1:8006/api"
     },
     {
       "key": "AGPT_WS_SERVER_URL",
