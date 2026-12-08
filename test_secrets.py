@@ -114,6 +114,7 @@ class MountedRoutesTest(unittest.TestCase):
         self.assertEqual(rest_link["type"], "service")
         self.assertEqual(rest_link["link"], "autogpt/rest")
         self.assertEqual(rest_link["endpoints"], blocks["/rest"]["endpoints"])
+        self.assertEqual(rest_link["labels"]["com.microstacks.block.link.port"], "8006")
         self.assertNotIn("/schema", blocks)
         for path in ("/rest", "/ws", "/rest/copilot", "/rest/executor"):
             backend = {item["key"]: item["value"] for item in blocks[path]["env"]}

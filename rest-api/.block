@@ -18,5 +18,8 @@
       "protocol": "tcp"
     }
   ],
+  "labels": {
+    "com.microstacks.block.link.port": "8006"
+  },
   "link": "autogpt/rest"
 }
